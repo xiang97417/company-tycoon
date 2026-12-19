@@ -755,7 +755,7 @@ drawScene=function(t){requestAnimationFrame(drawScene);if(!S)return;
  ctx.fillStyle="#33465f";ctx.font="bold "+Math.max(10,W/34)+"px sans-serif";ctx.textAlign="left";
  ctx.fillText("業績目標",bx2+8,wy+16);
  ctx.fillStyle="#ffd76a";ctx.font="bold "+Math.max(12,Math.min(19,W/22))+"px sans-serif";
- ctx.fillText("🏢 "+OFFICES[lv].name+(S.listed?" · 已上市":""),bx2,wy+wh*.62+22);
+ ctx.fillText("🏢 "+(typeof sceneName==="function"?sceneName(lv):OFFICES[lv].name)+(S.listed?" · 已上市":""),bx2,wy+wh*.62+22);
  // 地板
  const fg=ctx.createLinearGradient(0,wallH,0,H);fg.addColorStop(0,"#6b543a");fg.addColorStop(1,"#4a3a28");
  ctx.fillStyle=fg;ctx.fillRect(0,wallH,W,H-wallH);
@@ -1538,6 +1538,314 @@ resolveDecision=function(i){const r=_resolveSched(i);
  if(r&&S&&!S.v4.decisions.length&&!MTG)checkSched();return r;};
 Object.assign(window.__game,{ensureSched,nextMeetingInfo,checkSched,monthBoundaryAfter,resolveDecision,meetingPostpone,closeMeeting,tickDay});
 if(S){ensureSched();renderAll();}
+
+
+// ===== v4 行業配套團隊/市場競爭/改組人事/起家場景 =====
+const IND_ROLES={
+ tech:[["eng","工程師",65000],["pm","產品經理",70000],["qa","測試工程師",52000],["sec","資安工程師",75000]],
+ food:[["chef","主廚",58000],["sous","副廚",42000],["waiter","外場服務員",36000],["buyer","採購",45000]],
+ ecom:[["picker","選品專員",48000],["cs","客服",38000],["warehouse","倉儲人員",40000],["streamer","直播主",55000]],
+ game:[["planner","遊戲企劃",56000],["artist","美術設計",58000],["prog","遊戲程式",68000],["liveops","遊戲營運",52000]],
+ mfg:[["linelead","產線主管",60000],["qc","品管員",45000],["rd","研發工程師",70000],["worker","產線作業員",38000]],
+ finance:[["trader","交易員",80000],["analyst","分析師",72000],["risk","風控專員",68000],["advisor","理財專員",55000]],
+ estate:[["agent","房仲業務",50000],["appraiser","估價師",60000],["site","工務主任",62000],["sales","銷售顧問",48000]],
+ medical:[["doctor","醫師",120000],["nurse","護理師",52000],["pharmacist","藥師",65000],["cs","掛號客服",36000]],
+ entertain:[["agent2","經紀人",60000],["producer","製作人",75000],["talent","藝人",70000],["editor","剪輯師",50000]],
+ logistics:[["dispatch","調度員",48000],["driverlead","司機隊長",52000],["keeper","倉管員",40000],["driver","貨車司機",46000]],
+ energy:[["driller","鑽探工程師",85000],["planttech","電廠技師",65000],["safety","工安專員",58000],["ops","電廠營運",60000]],
+ auto:[["cardesign","汽車設計師",72000],["testdriver","試車員",55000],["carsales","汽車銷售",50000],["mechanic","維修技師",48000]]};
+const IND_SCENES={
+ tech:["共享辦公室","新創辦公室","科技商辦","研發總部","科技園區總部"],
+ food:["路邊小攤","小吃店面","連鎖餐廳總店","餐飲集團總部","美食帝國總部"],
+ ecom:["住家倉庫","小型倉儲","電商營運中心","物流園區","電商集團總部"],
+ game:["車庫工作室","獨立遊戲工作室","遊戲公司","遊戲研發中心","遊戲帝國總部"],
+ mfg:["小工廠","擴建廠房","製造工廠","工業園區","製造集團總部"],
+ finance:["小辦公室","證券營業部","金融大樓","金控總部","金融帝國總部"],
+ estate:["仲介店面","房仲門市","地產公司","建設集團總部","地產帝國總部"],
+ medical:["小診所","聯合診所","專科醫院","醫療中心","醫療集團總部"],
+ entertain:["小工作室","影視工作室","娛樂經紀公司","影視基地","娛樂帝國總部"],
+ logistics:["小倉庫","物流倉庫","轉運中心","物流園區","物流集團總部"],
+ energy:["加油站","小型電廠","能源公司","能源基地","能源集團總部"],
+ auto:["修車廠","汽車保養廠","汽車公司","汽車製造廠","汽車集團總部"]};
+const IND_EXPAND={tech:"擴充辦公室",food:"開分店",ecom:"擴倉",game:"擴充工作室",mfg:"擴廠",
+ finance:"設分行",estate:"開門市",medical:"開分院",entertain:"擴充片場",logistics:"擴建倉庫",
+ energy:"擴建電廠",auto:"擴建廠房"};
+const IND_PROPS={tech:"💻🖥️📊",food:"🍜🔥🥘",ecom:"📦📦🚚",game:"🎮🕹️👾",mfg:"🏭⚙️🔩",
+ finance:"📈📉💹",estate:"🏠🔑📋",medical:"🏥💊🩺",entertain:"🎬🎤🌟",logistics:"🚚📦🏗️",
+ energy:"⛽⚡🔋",auto:"🚗🔧🛞"};
+const IND_RIVAL_ACT={
+ finance:["降手續費搶客戶資金","推高息定存產品","挖角明星交易員","推出新基金"],
+ food:["在你隔壁開分店搶客流","推99元套餐價格戰","挖角你的主廚","推出爆紅新菜單"],
+ tech:["申請專利卡你的產品","降價搶用戶","挖角核心工程師","發布新一代產品"],
+ game:["推出同類型新作","挖角你的製作人","買廣告搶玩家","辦大型電競賽事"],
+ ecom:["免運活動搶訂單","挖角你的直播主","推獨家選品","價格戰下殺"],
+ mfg:["低價搶訂單","挖角研發工程師","擴產壓低成本","推出新產品線"],
+ estate:["降仲介費搶案源","挖角明星業務","推低總價建案","廣告轟炸"],
+ medical:["挖角名醫","推健檢套餐","擴點搶病患","引進新設備"],
+ entertain:["挖角當紅藝人","推強檔節目","搶演唱會檔期","社群造勢"],
+ logistics:["降運費搶客戶","挖角調度主管","擴車隊","推當日達服務"],
+ energy:["降油價搶客","挖角鑽探工程師","擴充電站","簽大客戶合約"],
+ auto:["降價促銷","挖角設計師","推新車款","延長保固搶客"]};
+const IND_RESPONSE={
+ finance:[["跟進降手續費",()=>{S.heat=clamp(S.heat+.06,0,1.8);return "手續費跟進，客戶資金回流";}],
+  ["推高息產品迎戰",()=>{S.cash-=200000;S.heat=clamp(S.heat+.1,0,1.8);return "高息產品吸金成功";}],
+  ["強調風控與信譽",()=>{S.products.forEach(p=>p.reputation=clamp(p.reputation+6,0,100));return "信譽牌奏效";}]],
+ food:[["推招牌套餐促銷",()=>{S.heat=clamp(S.heat+.09,0,1.8);return "套餐熱賣，客流回來了";}],
+  ["研發新菜單",()=>{S.cash-=120000;S.products.forEach(p=>p.quality=clamp(p.quality+6,0,100));return "新菜單口碑爆棚";}],
+  ["開分店正面對決",()=>{S.cash-=500000;S.heat=clamp(S.heat+.07,0,1.8);return "分店開幕，人氣對決";}]]};
+const IND_RESPONSE_DEFAULT=[["降價迎戰",()=>{S.products.forEach(p=>p.price=Math.max(10,Math.round(p.price*.95)));
+   S.heat=clamp(S.heat+.05,0,1.8);return "降價守住客戶";}],
+ ["加碼行銷",()=>{S.cash-=200000;S.heat=clamp(S.heat+.09,0,1.8);return "行銷反擊，聲量壓過對手";}],
+ ["提升品質口碑",()=>{S.cash-=150000;S.products.forEach(p=>p.quality=clamp(p.quality+5,0,100));
+   return "品質升級，口碑取勝";}]];
+Object.entries(IND_ROLES).flat().forEach(()=>{});
+Object.values(IND_ROLES).flat().forEach(([k,label,sal])=>{
+ if(!ROLES[k])ROLES[k]=label; if(!ROLE_SAL[k])ROLE_SAL[k]=sal;});
+ROLES.hr="人事專員";ROLE_SAL.hr=45000;
+const ROLE_GROUP={eng:["eng","pm","qa","sec","prog","rd","driller","planttech","cardesign"],
+ design:["design","artist","editor","cardesign","planner"],
+ sales:["sales","agent","carsales","advisor","streamer","talent"],
+ cs:["cs","waiter","nurse","keeper"],
+ ops:["ops","linelead","dispatch","driverlead","site","producer","liveops","safety","warehouse"]};
+Object.assign(ROLE_COLOR,{chef:"#e05a5a",trader:"#ffd76a",doctor:"#fff",driver:"#4ad9c4",
+ artist:"#d94a8a",prog:"#4a90d9",agent:"#e0a458",mechanic:"#9a6ad9",hr:"#58c472"});
+function sceneName(lv){const arr=IND_SCENES[S.ind]||IND_SCENES.tech;
+ return arr[clamp(lv==null?S.office:lv,0,arr.length-1)];}
+function indRoleKeys(ind){return (IND_ROLES[ind||S.ind]||[]).map(r=>r[0]);}
+const _newCandidate=newCandidate;
+newCandidate=function(){const c=_newCandidate();
+ if(S&&Math.random()<.72){const roles=IND_ROLES[S.ind]||[];
+  if(roles.length){const [k,,sal]=pick(roles);c.role=k;
+   c.salary=Math.round(sal*(0.7+c.skill/100)*rnd(.9,1.15)/1000)*1000;}}
+ else{c.role=pick(["fin","mkt","hr","ops","sales"]);
+  c.salary=Math.round(ROLE_SAL[c.role]*(0.7+c.skill/100)*rnd(.9,1.15)/1000)*1000;}
+ return c;};
+const _deptPower=deptPower;
+deptPower=function(role){let p=_deptPower(role);const group=ROLE_GROUP[role]||[];
+ S.employees.filter(e=>group.includes(e.role)&&e.role!==role).forEach(e=>{
+  p+=e.skill*(0.6+e.morale/200)*(1-e.fatigue/250)*(e.manager?1.25:1);});
+ return p;};
+function startingTeam(){const roles=IND_ROLES[S.ind]||[];
+ roles.slice(0,4).forEach(([k,,sal])=>{const c=_newCandidate();c.role=k;
+  c.skill=ri(55,82);c.salary=Math.round(sal*rnd(.9,1.05)/1000)*1000;
+  c.morale=ri(70,90);c.loyalty=ri(60,90);S.employees.push(c);});
+ S.candidates=Array.from({length:6},newCandidate);
+ if(S.tutorial===0)S.tutorial=1;
+ log("🧑‍🤝‍🧑 起始團隊就位："+S.employees.map(e=>e.name+"（"+ROLES[e.role]+"）").join("、"));}
+const _newGameInd=newGame;
+newGame=function(n,i,c){_newGameInd(n,i,c);startingTeam();ensureOrg();renderAll();};
+function migrateRoles(){if(!S||!S.v4||S.v4.indMigrated)return;
+ const map={eng:0,design:1,sales:2,cs:3,ops:0};
+ const roles=IND_ROLES[S.ind]||[];
+ if(roles.length)S.employees.concat(S.candidates).forEach(e=>{
+  if(map[e.role]!=null&&!indRoleKeys().includes(e.role)){
+   const target=roles[Math.min(map[e.role],roles.length-1)];
+   e.role=target[0];}});
+ S.v4.indMigrated=true;}
+// ===== 組織/改組/人事 =====
+function ensureOrg(){ensureV4();const v=S.v4;
+ if(!v.org)v.org={depts:indRoleKeys().map(k=>({name:ROLES[k]+"部",role:k,budget:0})),
+  structure:"functional",hqCity:"台北",painUntil:0,lastKpi:0,factions:[]};
+ if(!v.org.depts||!v.org.depts.length)
+  v.org.depts=indRoleKeys().map(k=>({name:ROLES[k]+"部",role:k,budget:0}));
+ migrateRoles();return v.org;}
+function reorgPain(cost,msg){S.cash-=cost;ensureOrg();
+ S.v4.org.painUntil=S.day+30;
+ S.employees.forEach(e=>{e.morale=clamp(e.morale-6,0,100);e.fatigue=clamp(e.fatigue+8,0,100);});
+ log("🔀 改組："+msg+"（成本 "+fmt(cost)+"，陣痛期一個月）");renderAll();return true;}
+function addDept(){ensureOrg();const name=pick(["創新事業部","海外事業部","數位轉型部","客戶成功部","策略發展部"]);
+ if(S.v4.org.depts.some(d=>d.name===name)){log("⚠️ 已有"+name);return false;}
+ S.v4.org.depts.push({name,role:"ops",budget:50000});
+ return reorgPain(200000,"新增"+name);}
+function mergeDepts(){ensureOrg();const d=S.v4.org.depts;if(d.length<3){log("⚠️ 部門太少不能合併");return false;}
+ const a=d.pop(),b=d.pop();d.push({name:b.name.replace("部","")+"暨"+a.name,role:b.role,budget:a.budget+b.budget});
+ return reorgPain(150000,a.name+"與"+b.name+"合併");}
+function removeDept(i){ensureOrg();const d=S.v4.org.depts[i];if(!d)return false;
+ S.v4.org.depts.splice(i,1);return reorgPain(100000,"裁撤"+d.name);}
+function setStructure(s){ensureOrg();if(S.v4.org.structure===s)return false;
+ S.v4.org.structure=s;
+ return reorgPain(300000,s==="division"?"切換為事業部制，各事業部獨立核算":"切回功能部門制");}
+function moveHQ(city){ensureOrg();if(S.v4.org.hqCity===city)return false;
+ S.v4.org.hqCity=city;if(!S.branches.includes(city))S.branches.push(city);
+ return reorgPain(500000,"總部搬遷至"+city);}
+function sellSub(i){ensureOrg();const s=S.subsidiaries[i];if(!s)return false;
+ const price=Math.round(s.baseRev*12*rnd(.8,1.4));
+ S.subsidiaries.splice(i,1);S.cash+=price;
+ log("💰 出售子公司「"+s.name+"」，入帳 "+fmt(price));renderAll();return true;}
+function splitSub(i){ensureOrg();const s=S.subsidiaries[i];if(!s)return false;
+ const half=Math.round(s.baseRev/2);s.baseRev-=half;
+ S.subsidiaries.push({name:s.name+"分拆事業部",city:s.city,ind:s.ind,gm:pick(NAMES),
+  baseRev:half,lastRev:0,lastProfit:0,level:1,team:subTeam(s.ind)});
+ return reorgPain(200000,"分拆子公司「"+s.name+"」");}
+function mergeSubs(){ensureOrg();if(S.subsidiaries.length<2){log("⚠️ 需要至少 2 家子公司");return false;}
+ const a=S.subsidiaries.pop(),b=S.subsidiaries.pop();
+ S.subsidiaries.push({name:b.name+"集團",city:b.city,ind:b.ind,gm:b.gm,
+  baseRev:a.baseRev+b.baseRev,lastRev:0,lastProfit:0,level:Math.max(a.level,b.level)+1,team:subTeam(b.ind)});
+ return reorgPain(250000,a.name+"與"+b.name+"合併");}
+function subTeam(ind){return (IND_ROLES[ind]||[]).map(r=>r[1]);}
+function transferEmp(id,target){ensureOrg();const e=S.employees.find(x=>x.id===id);if(!e)return false;
+ if(target==="dept"){const keys=indRoleKeys();
+  const next=keys[(keys.indexOf(e.role)+1)%keys.length]||"ops";
+  const fit=keys.includes(next);e.role=next;
+  e.morale=clamp(e.morale-(fit?3:10),0,100);
+  log("🔄 "+e.name+" 調任"+ROLES[next]+"，適應中");}
+ else if(target==="sub"){if(!S.subsidiaries.length){log("⚠️ 還沒有子公司可調");return false;}
+  const s=pick(S.subsidiaries);e.subName=s.name;
+  const keys=indRoleKeys(s.ind);if(keys.length)e.role=pick(keys);
+  e.morale=clamp(e.morale-5,0,100);
+  log("🔄 "+e.name+" 調往子公司「"+s.name+"」任"+ROLES[e.role]);}
+ else if(target==="city"){const city=pick(WORLD_CITIES)[0];e.city=city;
+  if(!S.branches.includes(city))S.branches.push(city);
+  e.morale=clamp(e.morale-4,0,100);e.loyalty=clamp(e.loyalty+4,0,100);
+  log("✈️ "+e.name+" 外派"+city+"據點");}
+ else if(target==="rotate"){e.skill=clamp(e.skill+ri(2,5),0,100);
+  e.morale=clamp(e.morale-3,0,100);e.fatigue=clamp(e.fatigue+10,0,100);
+  log("🎓 "+e.name+" 輪調培養，能力提升至 "+e.skill);}
+ renderAll();return true;}
+function demote(id){const e=S.employees.find(x=>x.id===id);if(!e)return false;
+ e.manager=false;e.level=Math.max(1,e.level-1);
+ e.salary=Math.round(e.salary*.85);e.morale=clamp(e.morale-18,0,100);
+ e.loyalty=clamp(e.loyalty-12,0,100);
+ log("⬇️ "+e.name+" 被降職，士氣受挫");renderAll();return true;}
+function actingManager(id){const e=S.employees.find(x=>x.id===id);if(!e)return false;
+ e.manager=true;e.acting=true;e.morale=clamp(e.morale+10,0,100);
+ log("🪑 "+e.name+" 代理"+ROLES[e.role]+"主管");renderAll();return true;}
+function batchRotate(){ensureOrg();let n=0;
+ S.employees.forEach(e=>{e.skill=clamp(e.skill+ri(1,3),0,100);
+  e.fatigue=clamp(e.fatigue+6,0,100);n++;});
+ log("🎓 全員輪調培訓完成（"+n+" 人能力提升）");renderAll();return true;}
+function setDeptBudget(i,d){ensureOrg();const dep=S.v4.org.depts[i];if(!dep)return false;
+ dep.budget=clamp(dep.budget+d,0,1000000);
+ log("💼 "+dep.name+" 月預算調整為 "+fmt(dep.budget));renderAll();return true;}
+// 子公司團隊跟著行業
+const _foundSubInd=foundSub;
+foundSub=function(city){const ok=_foundSubInd(city);
+ if(ok&&S.subsidiaries.length){const s=S.subsidiaries[S.subsidiaries.length-1];
+  s.team=subTeam(s.ind);}return ok;};
+// ===== 市場競爭行業化 =====
+const _rivalAct=rivalAct;
+rivalAct=function(){const acts=IND_RIVAL_ACT[S.ind]||IND_RIVAL_ACT.tech;
+ S.rivals.forEach(r=>{r.ind=S.ind;const a=Math.random();
+  if(a<.45){const act=pick(acts);r.power=clamp(r.power*rnd(1.02,1.09),.3,3);
+   log("⚔️ "+r.name+"（"+INDUSTRIES[S.ind].name+"業）"+act+"！");}
+  else if(a<.6&&S.employees.length>2){const e=pick(S.employees);
+   if(Math.random()<(100-e.loyalty)/160){S.employees.splice(S.employees.indexOf(e),1);
+    log("🕵️ "+e.name+"（"+ROLES[e.role]+"）被 "+r.name+" 高薪挖走了！");}}
+  else r.power=clamp(r.power*rnd(.96,1.05),.3,3);});};
+function marketResponse(i){ensureV4();const resp=(IND_RESPONSE[S.ind]||IND_RESPONSE_DEFAULT)[i];
+ if(!resp)return false;const msg=resp[1]();
+ log("🛡️ 市場應對「"+resp[0]+"」→ "+msg);renderAll();return true;}
+function subMarketShare(s){const total=S.subsidiaries.filter(x=>x.ind===s.ind)
+  .reduce((a,x)=>a+x.baseRev,0)+s.baseRev*2.2;
+ return s.baseRev/total*100;}
+// KPI 季考核 + 派系
+const _tickInd=tickDay;
+tickDay=function(){const before=S?S.day:0;_tickInd();
+ if(!S||S.over||S.day===before)return;ensureOrg();
+ if(S.day-S.v4.org.lastKpi>=90&&S.employees.length){S.v4.org.lastKpi=S.day;
+  const avg=S.employees.reduce((a,e)=>a+e.skill,0)/S.employees.length;
+  const bonus=Math.round(S.employees.length*avg*120);
+  if(avg>=60){S.cash-=bonus;S.employees.forEach(e=>e.morale=clamp(e.morale+8,0,100));
+   log("📋 KPI 季考核達標（平均能力 "+Math.round(avg)+"），發績效獎金 "+fmt(bonus));}
+  else{S.employees.forEach(e=>e.morale=clamp(e.morale-6,0,100));
+   log("📋 KPI 季考核未達標（平均能力 "+Math.round(avg)+"），主管被檢討");}
+  const mgrs=S.employees.filter(e=>e.manager);
+  if(mgrs.length>=2){const a=pick(mgrs),b=pick(mgrs);
+   if(a!==b)log("🕸️ 派系動態："+a.name+" 與 "+b.name+" 在會議上意見不合，底下員工選邊站");}}
+ // 部門預算月扣（結算日）
+ if(S.day%30===0){const bud=S.v4.org.depts.reduce((a,d)=>a+d.budget,0);
+  if(bud>0){S.cash-=bud;S.employees.forEach(e=>e.morale=clamp(e.morale+2,0,100));
+   log("💼 部門預算支出 "+fmt(bud));}}};
+// 會議提案加入改組
+const _proposalPool=proposalPool;
+proposalPool=function(){const pool=_proposalPool();
+ pool.push({key:"reorg",role:"ops",title:"公司改組：部門重整",
+  cost:300000,gain:"長期效率提升，組織更精實",risk:"陣痛期士氣下降",
+  apply(){ensureOrg();S.v4.org.painUntil=S.day+30;
+   S.employees.forEach(e=>e.morale=clamp(e.morale-5,0,100));
+   S.heat=clamp(S.heat+.04,0,1.8);return "改組完成，陣痛後效率提升";}});
+ return pool;};
+// ===== 場景行業化 =====
+const _drawSceneInd=drawScene;
+drawScene=function(t){_drawSceneInd(t);if(!S)return;
+ ctx.font="30px sans-serif";ctx.textAlign="left";
+ ctx.fillText(IND_PROPS[S.ind]||"",12,H-38);
+ ctx.textAlign="right";ctx.fillText(sceneName(),W-12,26);ctx.textAlign="left";};
+// ===== 介面：組織頁 + 市場行業卡 =====
+TAB_LABEL.org=["🏛️","組織"];
+TABS.splice(1,0,["org","🏛️ 組織"]);
+const _renderPanelInd=renderPanel;
+renderPanel=function(){ensureOrg();
+ if(panelTab==="market"&&S){_renderPanelInd();const P=$("#panel");
+  const resp=IND_RESPONSE[S.ind]||IND_RESPONSE_DEFAULT;
+  const d=document.createElement("div");d.className="card";
+  d.innerHTML="<b>"+INDUSTRIES[S.ind].icon+" "+INDUSTRIES[S.ind].name+"業市場競爭</b>"+
+   "<br><span class='small'>同行業對手直接競爭，你的市佔 "+(S.myShare||0).toFixed(1)+"%</span>"+
+   "<div class='row'>"+resp.map((r,i)=>"<button class='btn gold' onclick='marketResponse("+i+")'>"+r[0]+"</button>").join("")+"</div>"+
+   (S.subsidiaries.length?"<br><span class='small'>子公司各打各的市場："+
+    S.subsidiaries.map(s=>s.name+"（"+INDUSTRIES[s.ind].name+"市佔 "+subMarketShare(s).toFixed(1)+"%）").join("、")+"</span>":"");
+  const h2=P.querySelector("h2");if(h2)h2.after(d);else P.prepend(d);return;}
+ if(panelTab!=="org"||!S){_renderPanelInd();return;}
+ const P=$("#panel");P.style.display="block";const org=S.v4.org;
+ const mgrs=S.employees.filter(e=>e.manager);
+ const gm=mgrs.slice().sort((a,b)=>b.skill-a.skill)[0];
+ let h="<h2>🏛️ 組織與人事調動</h2>"+
+  "<div class='card'><b>組織架構圖</b>（"+(org.structure==="division"?"事業部制":"功能部門制")+
+  " · 總部 "+org.hqCity+(S.day<org.painUntil?" · <span class='bad'>改組陣痛期</span>":"")+"）"+
+  "<div style='text-align:center;line-height:1.9'>👑 董事長（你）<br>│<br>🧑‍💼 總經理 "+
+  (gm?gm.name:"（你兼任）")+"<br>│<br>"+
+  org.depts.map(d=>{const head=S.employees.filter(e=>e.role===d.role&&e.manager)[0];
+   const cnt=S.employees.filter(e=>e.role===d.role).length;
+   return "├ "+d.name+"："+(head?head.name+" 主管":"（無主管）")+" · "+cnt+" 人 · 預算 "+fmt(d.budget);}).join("<br>")+
+  "</div><span class='small'>匯報線：員工→部門主管→總經理→董事長</span></div>"+
+  "<h3>🔀 公司改組</h3><div class='row'>"+
+  "<button class='btn' onclick='addDept()'>新增部門</button>"+
+  "<button class='btn' onclick='mergeDepts()'>合併部門</button>"+
+  "<button class='btn' onclick=\"setStructure('"+(org.structure==="division"?"functional":"division")+"')\">切換"+
+  (org.structure==="division"?"功能部門制":"事業部制")+"</button>"+
+  "<button class='btn' onclick='batchRotate()'>🎓 全員輪調培訓</button></div>"+
+  "<div class='row'>總部搬遷："+["台北","台中","高雄","新加坡","東京"].map(c=>
+   "<button class='btn "+(org.hqCity===c?"gold":"")+"' onclick=\"moveHQ('"+c+"')\">"+c+"</button>").join("")+"</div>"+
+  "<h3>部門預算分配</h3>"+org.depts.map((d,i)=>"<div class='card'><b>"+d.name+"</b> 月預算 "+fmt(d.budget)+
+   "<div class='row'><button class='btn' onclick='setDeptBudget("+i+",50000)'>+5萬</button>"+
+   "<button class='btn' onclick='setDeptBudget("+i+",-50000)'>-5萬</button>"+
+   "<button class='btn red' onclick='removeDept("+i+")'>裁撤部門</button></div></div>").join("")+
+  "<h3>🏢 子公司改組</h3>"+
+  (S.subsidiaries.map((s,i)=>"<div class='card'><b>"+s.name+"</b> "+INDUSTRIES[s.ind].name+"業 · "+s.city+
+   "<br><span class='small'>團隊："+(s.team||subTeam(s.ind)).join("、")+" · 市佔 "+subMarketShare(s).toFixed(1)+"%</span>"+
+   "<div class='row'><button class='btn' onclick='splitSub("+i+")'>分拆</button>"+
+   "<button class='btn red' onclick='sellSub("+i+")'>出售子公司</button></div></div>").join("")||
+   "<p class='small'>還沒有子公司</p>")+
+  (S.subsidiaries.length>=2?"<button class='btn' onclick='mergeSubs()'>合併子公司</button>":"")+
+  "<h3>🔄 人事調動（"+S.employees.length+" 人）</h3>"+
+  S.employees.map(e=>"<div class='card'><b>"+e.name+"</b> "+(e.manager?"👑":"")+" "+ROLES[e.role]+
+   " · 能力"+e.skill+" · 士氣"+Math.round(e.morale)+
+   (e.subName?" · 子公司:"+e.subName:"")+(e.city?" · 外派:"+e.city:"")+
+   "<div class='row'><button class='btn' onclick=\"transferEmp('"+e.id+"','dept')\">調部門</button>"+
+   "<button class='btn' onclick=\"transferEmp('"+e.id+"','sub')\">調子公司</button>"+
+   "<button class='btn' onclick=\"transferEmp('"+e.id+"','city')\">外派城市</button>"+
+   "<button class='btn' onclick=\"transferEmp('"+e.id+"','rotate')\">輪調培養</button>"+
+   (e.manager?"<button class='btn red' onclick=\"demote('"+e.id+"')\">降職</button>":
+    "<button class='btn' onclick=\"actingManager('"+e.id+"')\">代理主管</button>")+
+   "</div></div>").join("");
+ P.innerHTML=h;
+ const pc=document.createElement("button");pc.id="panelClose";pc.textContent="✕";
+ pc.onclick=()=>{panelTab=null;renderBottom();renderPanel();};P.prepend(pc);};
+// 擴張頁行業化名稱（場景/升級動詞）
+const _renderPanelScene=renderPanel;
+renderPanel=function(){_renderPanelScene();
+ if(panelTab==="expand"&&S){const P=$("#panel");
+  P.innerHTML=P.innerHTML
+   .replace("目前辦公室：<b>"+OFFICES[S.office].name+"</b>",
+            "目前據點：<b>"+sceneName()+"</b>")
+   .replace("升級到"+(OFFICES[S.office+1]?OFFICES[S.office+1].name:""),
+            (IND_EXPAND[S.ind]||"升級")+"："+sceneName(S.office+1));
+  if(!$("#panelClose")){const pc=document.createElement("button");pc.id="panelClose";
+   pc.textContent="✕";pc.onclick=()=>{panelTab=null;renderBottom();renderPanel();};P.prepend(pc);}}};
+Object.assign(window.__game,{newGame,foundSub,ensureOrg,sceneName,addDept,mergeDepts,removeDept,setStructure,
+ moveHQ,sellSub,splitSub,mergeSubs,transferEmp,demote,actingManager,batchRotate,setDeptBudget,
+ marketResponse,subMarketShare,migrateRoles,startingTeam,indRoleKeys});
+if(S){ensureOrg();renderAll();}
 
 </script>
 </body></html>
