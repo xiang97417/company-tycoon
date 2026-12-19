@@ -2381,9 +2381,9 @@ let panelTouchUntil=0,panelRenderTimer=null;
 const inboxLive={};
 function ensureV6(){if(!S)return null;ensureV5();
  if(!S.v6)S.v6={inbox:[],chains:[],recent:[],seq:1,lastEventDay:-99,lastCriticalDay:-99,
-  settings:{popupMode:"important",execDay:1,execHour:10,shEvery:4,shDay:1,shHour:10}};
+  settings:{popupMode:"important",execDay:1,execHour:10,shEvery:4,shDay:1,shHour:10,speedLevel:"normal",autoPausePanel:true}};
  const v=S.v6;v.inbox=v.inbox||[];v.chains=v.chains||[];v.recent=v.recent||[];
- v.settings=Object.assign({popupMode:"important",execDay:1,execHour:10,shEvery:4,shDay:1,shHour:10},v.settings||{});
+ v.settings=Object.assign({popupMode:"important",execDay:1,execHour:10,shEvery:4,shDay:1,shHour:10,speedLevel:"normal",autoPausePanel:true},v.settings||{});
  v.settings.execDay=clamp(+v.settings.execDay||1,1,28);
  v.settings.shDay=clamp(+v.settings.shDay||1,1,28);
  v.settings.shEvery=clamp(+v.settings.shEvery||4,1,12);
@@ -2504,11 +2504,13 @@ function applyMeetingSettings(recompute){ensureV6();ensureSched();
  return set;}
 function setV6Setting(key,val){ensureV6();const set=S.v6.settings;
  if(key==="popupMode")set.popupMode=val==="inbox"?"inbox":"important";
+ else if(key==="speedLevel"){set.speedLevel=["slow","normal","fast","turbo"].includes(val)?val:"normal";speedAcc=0;}
+ else if(key==="autoPausePanel")set.autoPausePanel=val===true||val==="true"||val==="1";
  else set[key]=+val;
  ensureV6();
  if(["execDay","execHour","shEvery","shDay","shHour"].includes(key))applyMeetingSettings(true);
  log("⚙️ 設定已更新："+({popupMode:"彈窗頻率",execDay:"高管會議日期",execHour:"高管會議時間",
-  shEvery:"股東大會間隔",shDay:"股東大會日期",shHour:"股東大會時間"}[key]||key));
+  shEvery:"股東大會間隔",shDay:"股東大會日期",shHour:"股東大會時間",speedLevel:"預設速度",autoPausePanel:"開面板自動暫停"}[key]||key));
  saveAuto();renderAll();if(panelTab==="inbox"||panelTab==="meet")renderPanel(true);return true;}
 nextMeetingInfo=function(){ensureV6();applyMeetingSettings(false);const sc=S.v4.sched,set=S.v6.settings;
  return{execIn:Math.max(0,sc.nextExecDay-S.day),execDay:sc.nextExecDay,
@@ -2581,6 +2583,12 @@ function settingsHtml(){ensureV6();const set=S.v6.settings,info=nextMeetingInfo(
  [1,2,3,4,6,12].map(n=>"<option value='"+n+"'"+(n===set.shEvery?" selected":"")+">每 "+n+" 個月</option>").join("")+"</select></label>"+
  "<label>股東大會日期<select onchange=\"setV6Setting('shDay',this.value)\">"+dayOpts(set.shDay)+"</select></label>"+
  "<label>股東大會時間<select onchange=\"setV6Setting('shHour',this.value)\">"+hourOpts(set.shHour)+"</select></label>"+
+ "<label>預設速度<select onchange=\"setV6Setting('speedLevel',this.value)\">"+
+ [["slow","🐢 慢（5 秒 1 天）"],["normal","🚶 正常（3 秒 1 天）"],["fast","🏃 快（1 秒 1 天）"],["turbo","🚀 極快（1 秒 3 天）"]]
+ .map(([k,n])=>"<option value='"+k+"'"+(set.speedLevel===k?" selected":"")+">"+n+"</option>").join("")+"</select></label>"+
+ "<label>開面板/財報/收件匣時<select onchange=\"setV6Setting('autoPausePanel',this.value)\">"+
+ "<option value='true'"+(set.autoPausePanel?" selected":"")+">自動暫停，關閉恢復</option>"+
+ "<option value='false'"+(!set.autoPausePanel?" selected":"")+">不暫停，照常推進</option></select></label>"+
  "</div><p class='small'>下次高管會議："+info.execDate+"（"+info.execIn+" 天後）"+
  (info.shDate?"<br>下次股東大會："+info.shDate+"（"+info.shIn+" 天後）":"<br>上市後開始排股東大會")+
  "<br>遊戲以天推進，時間為會議時刻；日期到當天自動召開。</p>"+
@@ -2761,6 +2769,74 @@ Object.assign(window.__game,{ensureV6,openInbox,resolveInboxItem,addInbox,inboxC
 Object.defineProperty(window.__game,'modalState',{get:()=>modalState,configurable:true});
 if(S){ensureV6();drainLegacyEvents();applyMeetingSettings(false);updateBell();renderAll();}
 else updateBell();
+
+
+// ===== v6b：遊戲時間放慢 / 速度檔位 / 開面板自動暫停 / 重要節點提前提示 =====
+const SPEED_LEVELS={
+ slow:{label:"🐢 慢",desc:"5 秒 1 天",daysPerSec:1/5},
+ normal:{label:"🚶 正常",desc:"3 秒 1 天",daysPerSec:1/3},
+ fast:{label:"🏃 快",desc:"1 秒 1 天",daysPerSec:1},
+ turbo:{label:"🚀 極快",desc:"1 秒 3 天",daysPerSec:3}};
+let speedAcc=0,lastNoticeKey="";
+function speedLevel(){ensureV6();
+ const k=S&&S.v6?S.v6.settings.speedLevel:"normal";
+ return SPEED_LEVELS[k]?k:"normal";}
+function cycleSpeed(){ensureV6();const order=["slow","normal","fast","turbo"];
+ const next=order[(order.indexOf(speedLevel())+1)%order.length];
+ setV6Setting("speedLevel",next);
+ log("⏩ 速度："+SPEED_LEVELS[next].label+"（"+SPEED_LEVELS[next].desc+"）");
+ renderBottom();return next;}
+function panelAutoPaused(){return !!(S&&S.v6&&S.v6.settings.autoPausePanel&&panelTab);}
+function upcomingNotices(){if(!S||S.over)return[];
+ const out=[],dom=dayParts(S.day).dom,info=nextMeetingInfo();
+ if(dom>=28)out.push("🧾 月底結算將至（"+(30-dom)+" 天後結算財報，先看現金流）");
+ if(info.execIn===1)out.push("🪑 明天 "+S.v6.settings.execHour+":00 高管會議，先想好提案立場");
+ if(info.execIn===0)out.push("🪑 今天高管會議");
+ if(info.shIn===1)out.push("🏛️ 明天 "+S.v6.settings.shHour+":00 股東大會，先看年報與配息方案");
+ if(info.shIn===0)out.push("🏛️ 今天股東大會");
+ const crit=S.v6.inbox.filter(x=>x.severity==="critical").length;
+ if(crit)out.push("🚨 收件匣有 "+crit+" 件重大事件待處理");
+ return out;}
+function checkUpcoming(){const notes=upcomingNotices();if(!notes.length)return;
+ const key=S.day+"|"+notes.join("|");
+ if(key!==lastNoticeKey){lastNoticeKey=key;log("⏰ 提前提示："+notes[0]);}}
+const _tickSpeed=tickDay;
+function actualTickDay(){const before=S?S.day:0;_tickSpeed();
+ if(S&&S.day!==before)checkUpcoming();return S?S.day-before:0;}
+function advanceRealTime(ms){if(!S||S.over||paused||MTG||modalState.open)return 0;
+ ensureV6();
+ if(panelAutoPaused())return 0;
+ speedAcc+=(ms/1000)*SPEED_LEVELS[speedLevel()].daysPerSec;
+ let n=Math.floor(speedAcc);speedAcc-=n;
+ n=Math.min(n,10);let done=0;
+ for(let i=0;i<n;i++){if(paused||MTG||modalState.open)break;done+=actualTickDay();}
+ return done;}
+tickDay=function(force){speed=1; // 主迴圈每秒呼叫一次，實際推進由速度檔位換算
+ if(force)return actualTickDay();
+ return advanceRealTime(1000);};
+const _renderBottomSpeed=renderBottom;
+renderBottom=function(){speed=1;_renderBottomSpeed();
+ const sb=$("#speedBtn");
+ if(sb&&S){ensureV6();const lv=SPEED_LEVELS[speedLevel()];
+  sb.innerHTML="<span class='ic'>"+lv.label.split(" ")[0]+"</span><span class='lb'>"+lv.label.split(" ")[1]+"</span>";
+  sb.title="速度："+lv.label+"（"+lv.desc+"），點按切換";
+  sb.onclick=()=>cycleSpeed();}
+ const pb=$("#pauseBtn");
+ if(pb&&S&&panelAutoPaused()&&!paused)
+  pb.innerHTML="<span class='ic'>⏸️</span><span class='lb'>面板暫停</span>";};
+const _renderInfoSpeed=renderInfo;
+renderInfo=function(tut){_renderInfoSpeed(tut);if(!S)return;ensureV6();
+ const grid=$("#info .infoGrid");if(!grid)return;
+ const notes=upcomingNotices(),lv=SPEED_LEVELS[speedLevel()];
+ const d=document.createElement("div");d.className="icard wide";
+ d.innerHTML="<h3>⏰ 時間與提醒</h3>目前速度 <b>"+lv.label+"（"+lv.desc+"）</b>"+
+  (panelAutoPaused()?" · <span class='gold'>面板開啟中，時間已自動暫停</span>":"")+
+  (notes.length?"<br>"+notes.map(n=>"<span class='gold'>"+n+"</span>").join("<br>"):"<br><span class='small'>月底結算與會議前會提前提示，不會瞬間跳過</span>");
+ grid.prepend(d);};
+Object.assign(window.__game,{SPEED_LEVELS,speedLevel,cycleSpeed,advanceRealTime,
+ panelAutoPaused,upcomingNotices,tickDay,renderBottom,
+ get speedAcc(){return speedAcc;}});
+if(S){ensureV6();speed=1;renderAll();}
 
 </script>
 </body></html>
