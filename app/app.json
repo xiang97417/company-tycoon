@@ -2,7 +2,7 @@
   "expo": {
     "name": "公司大亨",
     "slug": "company-tycoon",
-    "version": "2.0.0",
+    "version": "3.0.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "scheme": "tycoon",
@@ -10,7 +10,7 @@
     "splash": {"image": "./assets/splash.png", "resizeMode": "contain", "backgroundColor": "#101722"},
     "android": {
       "package": "com.laotuo.tycoon",
-      "versionCode": 2,
+      "versionCode": 3,
       "adaptiveIcon": {"foregroundImage": "./assets/adaptive-icon.png", "backgroundColor": "#101722"}
     },
     "plugins": [
