@@ -793,5 +793,422 @@ drawScene=function(t){requestAnimationFrame(drawScene);if(!S)return;
  ctx.textAlign="right";ctx.fillText("🪴",W-8,H-10);ctx.textAlign="left";};
 resizeStage();
 if(S)renderAll();
+
+// ===== v4：股票市場/個人資產/經營感 =====
+const STOCK_NAMES={tech:["晶睿半導體","雲端智聯"],food:["味全餐飲","鮮食控股"],ecom:["快購電商","樂天選物"],
+ game:["星遊娛樂","幻境遊戲"],mfg:["精工製造","宏達工業"],finance:["富邦金控","玉山銀行"],
+ estate:["遠雄建設","國泰地產"],medical:["長庚醫療","生技先鋒"],entertain:["華納影視","星光娛樂"],
+ logistics:["黑貓物流","長榮海運"],energy:["台電能源","綠能控股"],auto:["裕隆汽車","電動車王"]};
+const LUXURIES=[{id:"watch",name:"⌚ 限量名錶",price:800000},{id:"car",name:"🏎️ 超級跑車",price:6000000},
+ {id:"house",name:"🏡 豪宅別墅",price:18000000},{id:"art",name:"🖼️ 名畫收藏",price:3000000},
+ {id:"yacht",name:"🛥️ 豪華遊艇",price:25000000},{id:"winery",name:"🍷 法國酒莊",price:50000000},
+ {id:"jet",name:"✈️ 私人飛機",price:120000000},{id:"island",name:"🏝️ 私人島嶼",price:300000000}];
+const CLIENTS=["大賣場集團","市政府標案","連鎖通路","海外貿易商","科技大廠","飯店集團","學校機關","電商平台","醫療院所","建商集團"];
+const TASKS=[
+ {k:"hire3",t:"招募 3 位員工",reward:100000,chk:()=>S.employees.length>=3},
+ {k:"prod1",t:"開發並上市第一個產品",reward:150000,chk:()=>S.products.some(p=>p.status==="selling")},
+ {k:"order1",t:"完成第一張客戶訂單",reward:200000,chk:()=>S.v4.stats.ordersDone>=1},
+ {k:"rev1",t:"單月營收突破 100 萬",reward:300000,chk:()=>S.reports.some(r=>r.revenue>=1e6)},
+ {k:"stock1",t:"買入第一支股票",reward:100000,chk:()=>Object.keys(S.v4.portfolio).length>0},
+ {k:"cash5m",t:"公司現金達到 500 萬",reward:500000,chk:()=>S.cash>=5e6},
+ {k:"pers10m",t:"個人淨資產突破 1000 萬",reward:500000,chk:()=>personalNet()>=1e7},
+ {k:"sub1",t:"擁有一家子公司（設立或收購）",reward:800000,chk:()=>S.subsidiaries.length>=1},
+ {k:"listed",t:"公司成功上市",reward:2000000,chk:()=>S.listed},
+ {k:"group",t:"晉升為集團",reward:5000000,chk:()=>stageIdx()>=3},
+ {k:"pers100m",t:"個人淨資產突破 1 億",reward:10000000,chk:()=>personalNet()>=1e8}];
+let selStock=null;
+function genMarket(){const out=[];let i=0;
+ Object.keys(STOCK_NAMES).forEach(ind=>{STOCK_NAMES[ind].forEach(nm=>{
+  const price=Math.round(rnd(18,620)*10)/10;
+  out.push({id:"st"+(i++),name:nm,ind,price,prev:price,change:0,
+   sharesOut:ri(2,30)*100000,divYield:Math.round(rnd(0,6)*10)/10,
+   vol:rnd(.012,.045),quality:ri(35,95),volume:ri(100,9000),hist:[price]});});});
+ return out;}
+function ensureV4(){if(!S)return;ensureV2();
+ if(!S.v4)S.v4={personalCash:Math.max(100000,Math.round((S.cash||0)*.1)),portfolio:{},luxuries:[],
+  market:genMarket(),orders:[],projects:[],decisions:[],taskIdx:0,lastCampaign:-99,lastWeekly:0,
+  weekly:null,lastDivKey:0,stats:{stockProfit:0,ordersDone:0,ordersFailed:0,divIncome:0},persMiles:[]};
+ const v=S.v4;v.portfolio=v.portfolio||{};v.luxuries=v.luxuries||[];v.orders=v.orders||[];
+ v.projects=v.projects||[];v.decisions=v.decisions||[];v.stats=v.stats||{stockProfit:0,ordersDone:0,ordersFailed:0,divIncome:0};
+ if(!v.market||v.market.length<24)v.market=genMarket();
+ if(!v.orders.length&&!v.projects.length)refreshOrders();}
+function portfolioValue(){ensureV4();let t=0;
+ Object.entries(S.v4.portfolio).forEach(([id,h])=>{const st=S.v4.market.find(x=>x.id===id);
+  if(st)t+=st.price*h.shares;});return t;}
+function portfolioCost(){ensureV4();let t=0;
+ Object.values(S.v4.portfolio).forEach(h=>t+=h.avgCost*h.shares);return t;}
+function personalNet(){if(!S||!S.v4)return 0;
+ const lux=S.v4.luxuries.reduce((a,l)=>a+l.value,0);
+ const stake=S.listed&&S.totalShares?S.sharePrice*(S.myShares||0):valuation()*S.equity/100;
+ return S.v4.personalCash+portfolioValue()+lux+stake;}
+function buyStock(id,n){ensureV4();const st=S.v4.market.find(x=>x.id===id);if(!st||n<=0)return false;
+ const fee=Math.round(st.price*n*.0015),cost=Math.round(st.price*n)+fee;
+ if(S.v4.personalCash<cost){log("⚠️ 個人現金不足買 "+st.name+"（需"+fmt(cost)+"）");renderAll();return false;}
+ S.v4.personalCash-=cost;const h=S.v4.portfolio[id]||{shares:0,avgCost:0};
+ h.avgCost=(h.avgCost*h.shares+cost)/(h.shares+n);h.shares+=n;S.v4.portfolio[id]=h;
+ log("📈 買入 "+st.name+" "+n.toLocaleString()+" 股 @"+st.price.toFixed(1)+"，個人持股 "+(h.shares/st.sharesOut*100).toFixed(2)+"%");
+ saveAuto();renderAll();return true;}
+function sellStock(id,n){ensureV4();const st=S.v4.market.find(x=>x.id===id),h=S.v4.portfolio[id];
+ if(!st||!h)return false;n=Math.min(n,h.shares);if(n<=0)return false;
+ const gross=st.price*n,fee=Math.round(gross*.0045),net=Math.round(gross)-fee;
+ const profit=net-h.avgCost*n;S.v4.personalCash+=net;S.v4.stats.stockProfit+=profit;
+ h.shares-=n;if(h.shares<=0)delete S.v4.portfolio[id];
+ log("💰 賣出 "+st.name+" "+n.toLocaleString()+" 股，損益 "+(profit>=0?"+":"")+fmt(profit));
+ saveAuto();renderAll();return true;}
+function stockPct(id){ensureV4();const st=S.v4.market.find(x=>x.id===id),h=S.v4.portfolio[id];
+ return st&&h?h.shares/st.sharesOut*100:0;}
+function acquireByStock(id){ensureV4();const st=S.v4.market.find(x=>x.id===id);if(!st)return false;
+ const pct=stockPct(id);
+ if(pct<30){log("⚠️ 持股需達 30% 才能收購 "+st.name+"（目前 "+pct.toFixed(1)+"%）");return false;}
+ const h=S.v4.portfolio[id],remain=st.sharesOut-h.shares;
+ const cost=Math.round(remain*st.price*1.2);
+ if(S.cash+S.v4.personalCash<cost){log("⚠️ 資金不足收購 "+st.name+"（需"+fmt(cost)+"，公司+個人）");renderAll();return false;}
+ const fromCo=Math.min(S.cash,cost);S.cash-=fromCo;S.v4.personalCash-=(cost-fromCo);
+ S.acquired++;S.subsidiaries.push({name:st.name,city:pick(WORLD_CITIES)[0],ind:st.ind,gm:pick(NAMES),
+  baseRev:Math.max(300000,Math.round(st.price*st.sharesOut/24)),lastRev:0,lastProfit:0,level:3});
+ delete S.v4.portfolio[id];S.v4.market=S.v4.market.filter(x=>x.id!==id);
+ const ind=pick(Object.keys(STOCK_NAMES));
+ S.v4.market.push({id:"st"+Date.now(),name:pick(SUB_NAMES)+INDUSTRIES[ind].name+"控股",ind,
+  price:Math.round(rnd(20,300)*10)/10,prev:0,change:0,sharesOut:ri(2,30)*100000,
+  divYield:Math.round(rnd(0,5)*10)/10,vol:rnd(.015,.04),quality:ri(40,90),volume:ri(100,5000),hist:[]});
+ const ns=S.v4.market[S.v4.market.length-1];ns.prev=ns.price;ns.hist=[ns.price];
+ log("🤝 持股收購成功！「"+st.name+"」成為子公司（"+INDUSTRIES[st.ind].name+"業）");
+ saveAuto();renderAll();return true;}
+function stockMarketDaily(){ensureV4();
+ S.v4.market.forEach(st=>{st.prev=st.price;
+  const cyc=(S.indCycle[st.ind]||1)-1;
+  let chg=cyc*.012+(st.quality-60)*.00012+rnd(-st.vol,st.vol);
+  if(Math.random()<.012){const jump=rnd(-.16,.18);chg+=jump;
+   if(S.v4.portfolio[st.id]||Math.abs(jump)>.13)
+    log("📰 "+st.name+(jump>0?" 利多消息，股價大漲":" 利空消息，股價重挫")+" "+(jump*100).toFixed(1)+"%");}
+  st.price=Math.max(3,Math.round(st.price*(1+chg)*10)/10);
+  st.change=(st.price-st.prev)/st.prev*100;st.volume=ri(100,12000);
+  st.hist.push(st.price);if(st.hist.length>90)st.hist.shift();});}
+function buyLuxury(id){ensureV4();const L=LUXURIES.find(x=>x.id===id);if(!L)return false;
+ if(S.v4.personalCash<L.price){log("⚠️ 個人現金不足買 "+L.name+"（需"+fmt(L.price)+"）");renderAll();return false;}
+ S.v4.personalCash-=L.price;S.v4.luxuries.push({id,name:L.name,value:L.price,bought:L.price});
+ log("👑 個人購入 "+L.name+"！淨資產里程碑再進一步");saveAuto();renderAll();return true;}
+function sellLuxury(i){ensureV4();const l=S.v4.luxuries[i];if(!l)return false;
+ const net=Math.round(l.value*.92);S.v4.personalCash+=net;S.v4.luxuries.splice(i,1);
+ log("💸 賣出 "+l.name+"，入帳 "+fmt(net));saveAuto();renderAll();return true;}
+function personalDividend(){ensureV4();const key=S.year*12+S.month;
+ if(S.v4.lastDivKey===key){log("⚠️ 本月已領過分紅，下個月再來");return false;}
+ const amt=Math.round(S.cash*.06);
+ if(amt<10000){log("⚠️ 公司現金太少，暫時不能分紅");return false;}
+ S.cash-=amt;S.v4.personalCash+=amt;S.v4.lastDivKey=key;
+ log("👑 董事長分紅入個人帳戶 +"+fmt(amt));saveAuto();renderAll();return true;}
+function investPersonal(amt){ensureV4();amt=Math.min(amt,S.v4.personalCash);
+ if(amt<=0){log("⚠️ 個人現金不足增資");return false;}
+ S.v4.personalCash-=amt;S.cash+=amt;
+ log("💼 你以個人資金增資公司 +"+fmt(amt));saveAuto();renderAll();return true;}
+// ===== 訂單與專案 =====
+function refreshOrders(){if(!S||!S.v4)return;const st=stageIdx();
+ while(S.v4.orders.length<3){const role=pick(Object.keys(ROLES));
+  S.v4.orders.push({id:Math.random().toString(36).slice(2),client:pick(CLIENTS),role,
+   amount:Math.round(rnd(15,90)*10000*(1+st*.8+S.employees.length*.04)),
+   need:ri(180,620),days:ri(10,26),penalty:.3});}}
+function acceptOrder(id,negotiate){ensureV4();const i=S.v4.orders.findIndex(o=>o.id===id);if(i<0)return false;
+ const o=S.v4.orders[i];
+ if(negotiate){if(Math.random()<.55){o.amount=Math.round(o.amount*1.15);
+    log("🤝 談判成功！"+o.client+" 願意加價 15%");}
+  else{S.v4.orders.splice(i,1);log("😖 談判破裂，"+o.client+" 取消訂單");refreshOrders();renderAll();return false;}}
+ S.v4.orders.splice(i,1);
+ S.v4.projects.push({...o,progress:0,left:o.days,assigned:[]});
+ log("📋 接下訂單："+o.client+"，金額 "+fmt(o.amount)+"，"+o.days+" 天交期，先指派員工");
+ refreshOrders();renderAll();return true;}
+function declineOrder(id){ensureV4();S.v4.orders=S.v4.orders.filter(o=>o.id!==id);
+ refreshOrders();renderAll();return true;}
+function assignProject(id){ensureV4();const p=S.v4.projects.find(x=>x.id===id);if(!p)return false;
+ const busy=new Set(S.v4.projects.flatMap(x=>x.assigned));
+ const cands=S.employees.filter(e=>!busy.has(e.id))
+  .sort((a,b)=>(b.role===p.role)-(a.role===p.role)||b.skill-a.skill).slice(0,3);
+ if(!cands.length){log("⚠️ 沒有空閒員工可指派，先招人");return false;}
+ p.assigned=cands.map(e=>e.id);
+ log("🧑‍💼 指派 "+cands.map(e=>e.name).join("、")+" 執行 "+p.client+" 專案");
+ renderAll();return true;}
+function projectsDaily(){ensureV4();const done=[];
+ S.v4.projects.forEach(p=>{let power=deptPower(p.role)/28;
+  p.assigned.forEach(eid=>{const e=S.employees.find(x=>x.id===eid);
+   if(e){power+=e.skill/9*(e.role===p.role?1.35:.8);e.fatigue=clamp(e.fatigue+1.6,0,100);}});
+  p.progress+=power;p.left--;
+  if(p.progress>=p.need)done.push([p,true]);
+  else if(p.left<0)done.push([p,false]);});
+ done.forEach(([p,ok])=>{S.v4.projects=S.v4.projects.filter(x=>x.id!==p.id);
+  if(ok){S.cash+=p.amount;S.v4.stats.ordersDone++;
+   const bonus=Math.round(p.amount*.02);S.v4.personalCash+=bonus;
+   S.products.forEach(x=>x.reputation=clamp(x.reputation+3,0,100));
+   log("✅ 訂單完成！"+p.client+" 入帳 "+fmt(p.amount)+"（你的獎金 "+fmt(bonus)+"）");}
+  else{const pen=Math.round(p.amount*p.penalty);S.cash-=pen;S.v4.stats.ordersFailed++;
+   S.products.forEach(x=>x.reputation=clamp(x.reputation-6,0,100));
+   log("❌ 訂單逾期！"+p.client+" 違約金 -"+fmt(pen)+"，口碑受損");}});
+ refreshOrders();}
+function runCampaign(tier){ensureV4();const cost=[100000,500000,2000000][tier];
+ if(S.day-S.v4.lastCampaign<14){log("⚠️ 行銷活動冷卻中（14 天一次）");return false;}
+ if(S.cash<cost){log("⚠️ 現金不足辦行銷活動（需"+fmt(cost)+"）");return false;}
+ S.cash-=cost;S.v4.lastCampaign=S.day;
+ const viral=Math.random()<.22+tier*.14;
+ S.heat=clamp(S.heat+[.05,.11,.2][tier]*(viral?1.8:1),0,1.8);
+ S.products.forEach(p=>{p.reputation=clamp(p.reputation+2+tier*3+(viral?6:0),0,100);p.marketing+=tier*30000;});
+ log(viral?"🔥 行銷活動爆紅！市場熱度大升":"📣 行銷活動完成，熱度與口碑提升");
+ renderAll();return true;}
+// ===== 每日決策事件 =====
+function genDecision(force){ensureV4();if(!S.employees.length&&!force)return null;
+ const types=["raise","leave","conflict","supplier","media","rival","customer","poach"];
+ const type=force||pick(types);const e=pick(S.employees),e2=pick(S.employees);
+ const D={raise:{t:"💰 員工要求加薪",d:(e?e.name:"員工")+" 反映薪資跟不上同業，希望調薪。",
+   opts:["批准加薪 10%","發一次性獎金 3 萬","婉拒，先共體時艱"]},
+  leave:{t:"🌴 員工請假申請",d:(e?e.name:"員工")+" 最近很累，想請假休息幾天。",
+   opts:["批准休假","只准一天","不准，趕專案"]},
+  conflict:{t:"😤 部門衝突",d:(e?e.name:"員工")+" 與 "+(e2?e2.name:"同事")+" 為工作分配吵起來了。",
+   opts:["親自調解","各打五十大板","裝沒看到"]},
+  supplier:{t:"🧾 供應商漲價談判",d:"主要供應商要漲價 15%，業務主管等你拍板。",
+   opts:["派財務談判壓價","接受漲價保供貨","換供應商"]},
+  media:{t:"🎤 媒體採訪邀請",d:"財經媒體想專訪你談公司前景，回答會影響口碑與股價。",
+   opts:["霸氣喊出擴張目標","低調穩健回答","婉拒採訪"]},
+  rival:{t:"⚔️ 對手發動價格戰",d:pick(S.rivals).name+" 大幅降價搶你的客戶，業務部請示應對。",
+   opts:["跟進降價 5% 迎戰","加碼行銷守住品牌","不跟，強調品質"]},
+  customer:{t:"😡 客戶投訴",d:"大客戶投訴產品問題，要求賠償，客服主管等你決定。",
+   opts:["全額賠償並道歉","部分補償","堅持不賠"]},
+  poach:{t:"🕵️ 員工被挖角警告",d:"聽說對手開高薪挖 "+(e?e.name:"你的員工")+"，他還在猶豫。",
+   opts:["加薪挽留","升職留人","不挽留，祝他好運"]}}[type];
+ const dec={type,empId:e?e.id:null,emp2Id:e2?e2.id:null,...D,day:S.day};
+ S.v4.decisions.push(dec);return dec;}
+function applyDecision(dec,i){const e=S.employees.find(x=>x.id===dec.empId);
+ const e2=S.employees.find(x=>x.id===dec.emp2Id);let msg="";
+ const T=dec.type;
+ if(T==="raise"){if(i===0&&e){e.salary=Math.round(e.salary*1.1);e.morale=clamp(e.morale+14,0,100);e.loyalty=clamp(e.loyalty+10,0,100);msg=e.name+" 加薪，士氣大振";}
+  else if(i===1){S.cash-=30000;if(e)e.morale=clamp(e.morale+8,0,100);msg="獎金發出，暫時安撫";}
+  else{if(e){e.morale=clamp(e.morale-12,0,100);e.loyalty=clamp(e.loyalty-10,0,100);}msg="員工失望，忠誠下降";}}
+ else if(T==="leave"){if(i===0&&e){e.fatigue=5;e.morale=clamp(e.morale+12,0,100);msg=e.name+" 休假回來滿血";}
+  else if(i===1&&e){e.fatigue=clamp(e.fatigue-35,0,100);e.morale=clamp(e.morale+5,0,100);msg="休一天，稍微恢復";}
+  else{if(e)e.morale=clamp(e.morale-10,0,100);msg="硬撐上班，士氣下降";}}
+ else if(T==="conflict"){if(i===0){[e,e2].forEach(x=>{if(x)x.morale=clamp(x.morale+8,0,100);});msg="調解成功，團隊更團結";}
+  else if(i===1){[e,e2].forEach(x=>{if(x)x.morale=clamp(x.morale-4,0,100);});msg="各打五十大板，暫時平息";}
+  else{[e,e2].forEach(x=>{if(x)x.morale=clamp(x.morale-9,0,100);});msg="衝突擴大，士氣受傷";}}
+ else if(T==="supplier"){if(i===0){const ok=deptPower("fin")>35||Math.random()<.55;
+   msg=ok?"談判成功，維持原價":"談判失敗，還是漲了，成本增加";if(!ok)S.cash-=100000;}
+  else if(i===1){S.cash-=180000;msg="接受漲價，保住供貨";}
+  else{S.products.forEach(p=>p.quality=clamp(p.quality-5,0,100));msg="換供應商，品質略降";}}
+ else if(T==="media"){if(i===0){S.heat=clamp(S.heat+.09,0,1.8);S.sentiment=clamp((S.sentiment||0)+.08,-.3,.3);
+   msg="霸氣宣言登上頭條，熱度與股價情緒上升";}
+  else if(i===1){S.products.forEach(p=>p.reputation=clamp(p.reputation+5,0,100));msg="穩健形象，口碑提升";}
+  else msg="婉拒採訪，無事發生";}
+ else if(T==="rival"){if(i===0){S.products.forEach(p=>p.price=Math.max(10,Math.round(p.price*.95)));
+   S.heat=clamp(S.heat+.05,0,1.8);msg="降價迎戰，守住客戶";}
+  else if(i===1){S.cash-=200000;S.heat=clamp(S.heat+.08,0,1.8);msg="行銷反擊，聲量壓過對手";}
+  else{S.products.forEach(p=>p.reputation=clamp(p.reputation+3,0,100));S.heat=clamp(S.heat-.03,0,1.8);msg="堅持品質，流失部分價格客";}}
+ else if(T==="customer"){if(i===0){S.cash-=150000;S.products.forEach(p=>p.reputation=clamp(p.reputation+7,0,100));msg="賠償道歉，口碑回升";}
+  else if(i===1){S.cash-=60000;msg="部分補償，客戶勉強接受";}
+  else{S.products.forEach(p=>p.reputation=clamp(p.reputation-10,0,100));msg="拒賠，負評擴散";}}
+ else if(T==="poach"){if(i===0&&e){e.salary=Math.round(e.salary*1.15);e.loyalty=clamp(e.loyalty+16,0,100);msg=e.name+" 加薪留下";}
+  else if(i===1&&e&&!e.manager){e.manager=true;e.level++;e.salary=Math.round(e.salary*1.25);e.loyalty=clamp(e.loyalty+20,0,100);msg=e.name+" 升主管留下";}
+  else if(e&&Math.random()<.6){S.employees=S.employees.filter(x=>x.id!==e.id);msg=e.name+" 被挖走了！";}
+  else msg="他決定留下來";}
+ return msg;}
+function showDecision(){ensureV4();const dec=S.v4.decisions[0];if(!dec)return false;
+ if($("#eventModal").style.display==="flex")return false;
+ paused=true;renderBottom();
+ $("#eventBox").innerHTML="<h2 style='color:#ffd76a;margin-top:0;font-size:22px'>"+dec.t+"</h2>"+
+  "<p style='font-size:16px;line-height:1.6'>"+dec.d+"</p>"+
+  (S.v4.decisions.length>1?"<p class='small'>還有 "+(S.v4.decisions.length-1)+" 件待決策排隊中</p>":"")+
+  dec.opts.map((o,i)=>"<button class='btn' style='font-size:16px' data-dec='"+i+"'>"+o+"</button>").join("");
+ $("#eventModal").style.display="flex";
+ $("#eventBox").querySelectorAll("[data-dec]").forEach(b=>b.onclick=()=>resolveDecision(+b.dataset.dec));
+ return true;}
+function resolveDecision(i){ensureV4();const dec=S.v4.decisions.shift();if(!dec)return false;
+ const msg=applyDecision(dec,i);log("🧭 "+dec.t+" → "+msg);
+ $("#eventModal").style.display="none";
+ if(S.v4.decisions.length)showDecision();else{paused=false;renderBottom();}
+ saveAuto();renderAll();return true;}
+function checkTasks(){ensureV4();
+ while(S.v4.taskIdx<TASKS.length&&TASKS[S.v4.taskIdx].chk()){
+  const t=TASKS[S.v4.taskIdx];S.v4.personalCash+=t.reward;S.v4.taskIdx++;
+  log("🎯 任務完成「"+t.t+"」，個人獎金 +"+fmt(t.reward));}}
+function weeklyReport(){ensureV4();const r=lastReport();
+ const rev=r?Math.round(r.revenue/4):0,prof=r?Math.round(r.profit/4):0;
+ const pl=portfolioValue()-portfolioCost();
+ const adv=S.cash<300000?"資金吃緊，先接訂單或貸款，別亂擴張":
+  S.employees.some(e=>e.morale<40)?"有員工士氣低落，去人事調薪或開會安撫":
+  !S.v4.projects.length?"沒有進行中專案，去「經營」接訂單賺外快":
+  pl<0?"股票套牢中，考慮停損或等配息":"狀況不錯，可考慮擴張或投資股票";
+ S.v4.weekly={day:S.day,text:"本週約營收 "+fmt(rev)+"、淨利 "+fmt(prof)+"；持股損益 "+
+  (pl>=0?"+":"")+fmt(pl)+"；個人淨資產 "+fmt(personalNet())+"。建議："+adv};
+ log("🗞️ 經營週報出爐，去「經營」查看");}
+function persMilestones(){ensureV4();const n=personalNet();
+ [[1e7,"個人資產破千萬"],[5e7,"個人資產破五千萬"],[1e8,"個人資產破億"],[1e9,"個人資產破十億"]]
+ .forEach(([t,name])=>{if(n>=t&&!S.v4.persMiles.includes(name)){
+  S.v4.persMiles.push(name);log("👑 里程碑："+name+"！");}});}
+// ===== 包裝既有流程 =====
+const _newGame4=newGame;newGame=function(n,i,c){_newGame4(n,i,c);S.v4=null;ensureV4();refreshOrders();renderAll();};
+const _load4=loadSlot;loadSlot=function(n){const ok=_load4(n);if(ok){ensureV4();renderAll();}return ok;};
+const _launch=launchProduct;launchProduct=function(p){_launch(p);ensureV4();
+ S.v4.decisions.push({type:"media",empId:null,emp2Id:null,t:"🚀 新產品發布會",
+  d:"「"+p.name+"」上市了！要怎麼造勢？",opts:["盛大發布會（花20萬）","網紅開箱合作（花8萬）","低調上市"],day:S.day,
+  launch:true});};
+const _applyDec=applyDecision;
+applyDecision=function(dec,i){if(dec.launch){
+  if(i===0){S.cash-=200000;S.heat=clamp(S.heat+.14,0,1.8);return "發布會大成功，熱度飆升";}
+  if(i===1){S.cash-=80000;S.heat=clamp(S.heat+.08,0,1.8);
+   S.products.forEach(p=>p.reputation=clamp(p.reputation+4,0,100));return "網紅開箱，口碑熱度雙升";}
+  return "低調上市，慢慢累積口碑";}
+ return _applyDec(dec,i);};
+const _tick4=tickDay;tickDay=function(){ensureV4();const before=S?S.day:0;_tick4();
+ if(!S||S.over||S.day===before)return;
+ stockMarketDaily();projectsDaily();checkTasks();persMilestones();
+ if(S.day-S.v4.lastWeekly>=7){S.v4.lastWeekly=S.day;weeklyReport();}
+ if(S.v4.decisions.length){showDecision();}
+ else if(S.tutorial>=3&&S.employees.length&&Math.random()<.34){genDecision();showDecision();}
+ if(panelTab==="stock"||panelTab==="ops"||panelTab==="personal")renderPanel();
+ renderTop();};
+const _settle4=settleMonth;settleMonth=function(){ensureV4();const r=_settle4();if(!r)return r;
+ // 董事長薪資進個人帳戶
+ const salary=Math.min(Math.max(0,S.cash),60000+stageIdx()*60000+S.employees.length*1000);
+ if(salary>0){S.cash-=salary;S.v4.personalCash+=salary;
+  log("👑 董事長月薪入個人帳戶 +"+fmt(salary));}
+ // 持股配息 + 董事席位費
+ let div=0,board=0;
+ Object.entries(S.v4.portfolio).forEach(([id,h])=>{const st=S.v4.market.find(x=>x.id===id);if(!st)return;
+  div+=st.price*h.shares*st.divYield/100/12;
+  if(h.shares/st.sharesOut>=.1)board+=20000;});
+ div=Math.round(div);
+ if(div>0){S.v4.personalCash+=div;S.v4.stats.divIncome+=div;
+  log("💸 股票配息入個人帳戶 +"+fmt(div));}
+ if(board>0){S.v4.personalCash+=board;log("🪑 董事席位費 +"+fmt(board));}
+ S.v4.luxuries.forEach(l=>l.value=Math.round(l.value*rnd(.985,1.03)));
+ checkTasks();saveAuto();renderAll();return r;};
+const _ending=showEnding;showEnding=function(win){ensureV4();_ending(win);
+ const box=$("#overlay .box");if(box){const p=document.createElement("p");
+  p.style.textAlign="center";
+  p.innerHTML="👑 個人淨資產 <b class='gold'>"+fmt(personalNet())+"</b>（現金 "+fmt(S.v4.personalCash)+
+   "＋股票 "+fmt(portfolioValue())+"＋奢侈品 "+fmt(S.v4.luxuries.reduce((a,l)=>a+l.value,0))+"）"+
+   "<br>股票累計損益 "+fmt(S.v4.stats.stockProfit)+" · 配息收入 "+fmt(S.v4.stats.divIncome)+
+   "<br>🏆 總評分（個人淨資產＋公司市值）<b class='gold'>"+fmt(personalNet()+valuation())+"</b>";
+  box.insertBefore(p,box.querySelector("button"));}};
+// ===== 介面：新分頁 =====
+TAB_LABEL.ops=["🧭","經營"];TAB_LABEL.personal=["👑","個人"];
+TABS.splice(2,0,["ops","🧭 經營"]);
+TABS.splice(TABS.findIndex(t=>t[0]==="stock")+1,0,["personal","👑 個人"]);
+function drawSelStock(){const c=$("#selChart");if(!c||!selStock)return;
+ const st=S.v4.market.find(x=>x.id===selStock);if(!st)return;
+ const x=c.getContext("2d");x.clearRect(0,0,600,110);const d=st.hist;
+ if(d.length<2){x.fillStyle="#a9bccd";x.fillText("走勢累積中",10,55);return;}
+ const mx=Math.max(...d),mn=Math.min(...d);
+ x.strokeStyle=d[d.length-1]>=d[0]?"#6fe08a":"#ff8a8a";x.lineWidth=3;x.beginPath();
+ d.forEach((v,i)=>{const px=10+i*(580/(d.length-1)),py=100-(v-mn)/((mx-mn)||1)*90;
+  i?x.lineTo(px,py):x.moveTo(px,py);});x.stroke();}
+const _renderPanel4=renderPanel;
+renderPanel=function(){ensureV4();
+ if(!["stock","personal","ops"].includes(panelTab)||!S){_renderPanel4();return;}
+ const P=$("#panel");P.style.display="block";let h="";const v=S.v4;
+ if(panelTab==="stock"){
+  const pv=portfolioValue(),pc=portfolioCost(),pl=pv-pc;
+  h="<h2>📈 證券交易所（"+v.market.length+" 家上市公司）</h2>"+
+  "<div class='card'>👑 個人現金 <b class='gold'>"+fmt(v.personalCash)+"</b> · 持股市值 "+fmt(pv)+
+  " · 未實現損益 <b class='"+(pl>=0?"good":"bad")+"'>"+(pl>=0?"+":"")+fmt(pl)+"</b>"+
+  "<br><span class='small'>累計已實現損益 "+fmt(v.stats.stockProfit)+" · 配息收入 "+fmt(v.stats.divIncome)+
+  "。買股用個人錢，持股 10% 進董事會領席位費，30% 可收購整家公司。</span></div>";
+  if(S.listed)h+="<div class='card'><b>"+S.name+"（你的公司）</b> 股價 "+S.sharePrice.toFixed(1)+
+   " · 你持股 "+(S.myShares/S.totalShares*100).toFixed(1)+"%"+
+   "<div class='row'><button class='btn gold' onclick='issueShares()'>增發籌資</button>"+
+   "<button class='btn' onclick='buyback()'>回購</button>"+
+   "<button class='btn' onclick='dividend()'>配息</button></div></div>";
+  const st=v.market.find(x=>x.id===selStock);
+  if(st){const hold=v.portfolio[st.id],pct=stockPct(st.id);
+   h+="<div class='card' style='border-color:#ffd76a'><b style='font-size:17px'>"+st.name+"</b> "+
+    INDUSTRIES[st.ind].icon+INDUSTRIES[st.ind].name+"業<br>股價 <b class='gold' style='font-size:19px'>"+
+    st.price.toFixed(1)+"</b> <span class='"+(st.change>=0?"good":"bad")+"'>"+
+    (st.change>=0?"▲":"▼")+Math.abs(st.change).toFixed(2)+"%</span>"+
+    "<br><span class='small'>市值 "+fmt(st.price*st.sharesOut)+" · 成交量 "+st.volume.toLocaleString()+
+    " 張 · 股息率 "+st.divYield+"% · 公司體質 "+st.quality+"</span>"+
+    (hold?"<br>你持有 <b>"+hold.shares.toLocaleString()+" 股（"+pct.toFixed(2)+"%）</b> 均價 "+
+     hold.avgCost.toFixed(1)+" 損益 <b class='"+(st.price>=hold.avgCost?"good":"bad")+"'>"+
+     fmt((st.price-hold.avgCost)*hold.shares)+"</b>"+
+     (pct>=10?"<br><span class='gold'>🪑 你是這家公司董事（月領席位費 2 萬）</span>":""):"")+
+    "<canvas class='chart' id='selChart' width='600' height='110'></canvas>"+
+    "<div class='row'>買入："+[100,1000,10000].map(n=>
+     "<button class='btn gold' onclick=\"buyStock('"+st.id+"',"+n+")\">"+n.toLocaleString()+"股</button>").join("")+"</div>"+
+    (hold?"<div class='row'>賣出："+[100,1000,10000].map(n=>
+     "<button class='btn' onclick=\"sellStock('"+st.id+"',"+n+")\">"+n.toLocaleString()+"股</button>").join("")+
+     "<button class='btn red' onclick=\"sellStock('"+st.id+"',999999999)\">全部賣出</button></div>":"")+
+    (pct>=30?"<div class='row'><button class='btn red' onclick=\"acquireByStock('"+st.id+"')\">🤝 持股收購整家公司</button></div>":
+     "<p class='small'>持股達 30% 可收購整家公司變子公司（目前 "+pct.toFixed(2)+"%）</p>")+"</div>";}
+  h+=v.market.map(s2=>{const hold=v.portfolio[s2.id];
+   return "<div class='card'><b>"+s2.name+"</b> <span class='small'>"+INDUSTRIES[s2.ind].icon+
+    INDUSTRIES[s2.ind].name+"</span><br>股價 <b>"+s2.price.toFixed(1)+"</b> <span class='"+
+    (s2.change>=0?"good":"bad")+"'>"+(s2.change>=0?"▲":"▼")+Math.abs(s2.change).toFixed(2)+"%</span>"+
+    " <span class='small'>市值 "+fmt(s2.price*s2.sharesOut)+" · 股息 "+s2.divYield+"%</span>"+
+    (hold?"<br><span class='gold'>持有 "+hold.shares.toLocaleString()+" 股（"+
+     (hold.shares/s2.sharesOut*100).toFixed(2)+"%）</span>":"")+
+    "<div class='row'><button class='btn' onclick=\"selStock='"+s2.id+"';renderPanel()\">📊 詳情/買賣</button>"+
+    "<button class='btn gold' onclick=\"buyStock('"+s2.id+"',1000)\">買1000股</button></div></div>";}).join("");}
+ else if(panelTab==="personal"){
+  const pv=portfolioValue(),lux=v.luxuries.reduce((a,l)=>a+l.value,0);
+  const stake=S.listed&&S.totalShares?S.sharePrice*(S.myShares||0):valuation()*S.equity/100;
+  h="<h2>👑 董事長個人資產</h2><div class='card'>個人淨資產 <b class='gold' style='font-size:20px'>"+
+   fmt(personalNet())+"</b><table>"+
+   "<tr><td>個人現金</td><td>"+fmt(v.personalCash)+"</td></tr>"+
+   "<tr><td>股票組合</td><td>"+fmt(pv)+"</td></tr>"+
+   "<tr><td>奢侈品</td><td>"+fmt(lux)+"</td></tr>"+
+   "<tr><td>公司股權價值</td><td>"+fmt(stake)+"</td></tr></table>"+
+   "<span class='small'>每月董事長薪資自動入帳；分紅每月可領一次；個人錢可增資回公司。</span>"+
+   "<div class='row'><button class='btn gold' onclick='personalDividend()'>💸 領公司分紅</button>"+
+   "<button class='btn' onclick='investPersonal(500000)'>增資公司 50萬</button>"+
+   "<button class='btn' onclick='investPersonal(5000000)'>增資公司 500萬</button></div></div>"+
+   "<h3>🏆 個人里程碑</h3><p>"+(v.persMiles.join("、")||"個人資產破千萬有第一個")+"</p>"+
+   "<h3>🛍️ 奢侈品商店（會增值，賣出收 8% 手續）</h3>"+
+   LUXURIES.map(L=>"<div class='card'><b>"+L.name+"</b> "+fmt(L.price)+
+    "<div class='row'><button class='btn gold' onclick=\"buyLuxury('"+L.id+"')\">購入</button></div></div>").join("")+
+   "<h3>🎒 已擁有</h3>"+(v.luxuries.map((l,i)=>"<div class='card'><b>"+l.name+"</b> 現值 "+fmt(l.value)+
+    "（買入 "+fmt(l.bought)+"）<div class='row'><button class='btn' onclick='sellLuxury("+i+")'>賣出</button></div></div>").join("")||
+    "<p class='small'>還沒有奢侈品，賺錢後來犒賞自己</p>");}
+ else{ // ops
+  const task=TASKS[v.taskIdx];
+  h="<h2>🧭 經營指揮部</h2>"+
+  "<div class='card'>"+(v.decisions.length?"🚨 <b class='bad'>有 "+v.decisions.length+" 件待決策！</b>"+
+   "<div class='row'><button class='btn red' onclick='showDecision()'>立刻處理決策</button></div>":
+   "✅ 目前沒有待決策，經營順利")+
+  (task?"<br>🎯 目前任務：<b>"+task.t+"</b>（獎金 "+fmt(task.reward)+"）":"<br>🏆 任務全部完成！")+"</div>"+
+  (v.weekly?"<div class='card'><b>🗞️ 經營週報</b><br>"+v.weekly.text+"</div>":"")+
+  "<h3>📣 行銷活動（14 天一次）</h3><div class='row'>"+
+  "<button class='btn' onclick='runCampaign(0)'>小型活動 10萬</button>"+
+  "<button class='btn' onclick='runCampaign(1)'>大型活動 50萬</button>"+
+  "<button class='btn gold' onclick='runCampaign(2)'>全國造勢 200萬</button></div>"+
+  "<h3>📋 進行中專案（"+v.projects.length+"）</h3>"+
+  (v.projects.map(p=>"<div class='card'><b>"+p.client+"</b> 金額 "+fmt(p.amount)+
+   " · 剩 "+p.left+" 天<br>進度<div class='bar'><i style='width:"+clamp(p.progress/p.need*100,0,100)+"%'></i></div>"+
+   "<span class='small'>需要 "+ROLES[p.role]+" · 已指派 "+
+   (p.assigned.map(id=>{const e=S.employees.find(x=>x.id===id);return e?e.name:"";}).filter(Boolean).join("、")||"無")+"</span>"+
+   "<div class='row'><button class='btn gold' onclick=\"assignProject('"+p.id+"')\">指派最強員工</button></div></div>").join("")||
+   "<p class='small'>沒有進行中專案，接下面的訂單開始賺</p>")+
+  "<h3>🤝 客戶訂單邀約</h3>"+
+  v.orders.map(o=>"<div class='card'><b>"+o.client+"</b> 金額 <b class='gold'>"+fmt(o.amount)+"</b>"+
+   "<br><span class='small'>需要 "+ROLES[o.role]+" · 交期 "+o.days+" 天 · 逾期違約金 "+Math.round(o.penalty*100)+"%</span>"+
+   "<div class='row'><button class='btn gold' onclick=\"acceptOrder('"+o.id+"',false)\">接單</button>"+
+   "<button class='btn' onclick=\"acceptOrder('"+o.id+"',true)\">談判加價15%</button>"+
+   "<button class='btn red' onclick=\"declineOrder('"+o.id+"')\">婉拒</button></div></div>").join("");}
+ P.innerHTML=h;
+ const pc=document.createElement("button");pc.id="panelClose";pc.textContent="✕";pc.title="關閉";
+ pc.onclick=()=>{panelTab=null;renderBottom();renderPanel();};P.prepend(pc);
+ if(panelTab==="stock")drawSelStock();};
+const _renderInfo4=renderInfo;
+renderInfo=function(tut){_renderInfo4(tut);if(!S)return;ensureV4();
+ const el=$("#info");if(!el)return;const grid=el.querySelector(".infoGrid");if(!grid)return;
+ const v=S.v4,task=TASKS[v.taskIdx],pl=portfolioValue()-portfolioCost();
+ const d=document.createElement("div");d.className="icard wide";
+ d.innerHTML="<h3>🧭 經營快訊</h3>"+
+  (v.decisions.length?"🚨 <b class='bad'>"+v.decisions.length+" 件待決策</b> "+
+   "<button class='btn red' style='min-height:44px' onclick='showDecision()'>處理</button><br>":"")+
+  (task?"🎯 任務："+task.t+"（獎金 "+fmt(task.reward)+"）<br>":"")+
+  "👑 個人淨資產 <b class='gold'>"+fmt(personalNet())+"</b> · 持股損益 <b class='"+
+  (pl>=0?"good":"bad")+"'>"+(pl>=0?"+":"")+fmt(pl)+"</b>"+
+  (v.projects.length?"<br>📋 進行中專案 "+v.projects.length+" 個":"")+
+  (v.weekly?"<br><span class='small'>🗞️ "+v.weekly.text+"</span>":"");
+ grid.prepend(d);};
+Object.assign(window.__game,{settleMonth,tickDay,newGame,loadSlot,ensureV4,buyStock,sellStock,stockPct,acquireByStock,personalNet,
+ portfolioValue,buyLuxury,sellLuxury,personalDividend,investPersonal,acceptOrder,declineOrder,
+ assignProject,runCampaign,genDecision,resolveDecision,showDecision,checkTasks,stockMarketDaily,
+ get selStock(){return selStock;},setSelStock:id=>selStock=id});
+if(S){ensureV4();renderAll();}
+
 </script>
 </body></html>

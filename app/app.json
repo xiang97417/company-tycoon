@@ -2,19 +2,33 @@
   "expo": {
     "name": "公司大亨",
     "slug": "company-tycoon",
-    "version": "3.0.0",
+    "version": "4.0.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "scheme": "tycoon",
     "userInterfaceStyle": "dark",
-    "splash": {"image": "./assets/splash.png", "resizeMode": "contain", "backgroundColor": "#101722"},
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#101722"
+    },
     "android": {
       "package": "com.laotuo.tycoon",
-      "versionCode": 3,
-      "adaptiveIcon": {"foregroundImage": "./assets/adaptive-icon.png", "backgroundColor": "#101722"}
+      "versionCode": 4,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#101722"
+      }
     },
     "plugins": [
-      ["expo-build-properties", {"android": {"kotlinVersion": "1.9.25"}}],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "kotlinVersion": "1.9.25"
+          }
+        }
+      ],
       "./plugins/withReleaseSigning"
     ]
   }
