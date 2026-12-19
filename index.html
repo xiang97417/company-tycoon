@@ -1455,7 +1455,89 @@ shareholderMeeting=function(){ensureV4();
    {who:"獨立董事",role:"director",emo:"🙂",text:"提案都在桌上了，董事長，請主持表決。"}]};
  renderBottom();renderMeeting();return MTG;};
 Object.assign(window.__game,{startMeeting,shareholderMeeting,meetingNext,meetingAsk,meetingCalm,
- meetingDecide,meetingPostpone,closeMeeting,get MTG(){return MTG;}});
+ meetingDecide,meetingPostpone,closeMeeting});
+Object.defineProperty(window.__game,'MTG',{get:()=>MTG,configurable:true});
+
+
+// ===== v4 固定會議排程：高管月會/股東大會每4個月 =====
+function monthBoundaryAfter(day){return Math.floor((day-1)/30)*30+31;}
+function ensureSched(){ensureV4();const v=S.v4;
+ if(!v.sched)v.sched={nextExecDay:monthBoundaryAfter(S.day),execPostpones:0,
+  nextShDay:S.listed?S.day+120:0,shPostpones:0,lastExecDay:0,lastShDay:0};
+ if(S.listed&&!v.sched.nextShDay)v.sched.nextShDay=S.day+120;
+ return v.sched;}
+function nextMeetingInfo(){const sc=ensureSched();
+ return{execIn:Math.max(0,sc.nextExecDay-S.day),
+  shIn:S.listed&&sc.nextShDay?Math.max(0,sc.nextShDay-S.day):null,
+  execPostpones:sc.execPostpones,shPostpones:sc.shPostpones};}
+function checkSched(){if(!S||S.over||MTG)return false;ensureSched();const sc=S.v4.sched;
+ if($("#eventModal").style.display==="flex")return false;
+ if(S.listed&&sc.nextShDay&&S.day>=sc.nextShDay){
+  const m=shareholderMeeting();if(m){m.scheduled="sh";m.postpones=sc.shPostpones;
+   log("🏛️ 固定股東大會時間到（每 4 個月一次）");renderMeeting();return true;}}
+ if(S.day>=sc.nextExecDay&&S.employees.length>=1&&S.tutorial>=3){
+  const m=startMeeting();if(m){m.scheduled="exec";m.postpones=sc.execPostpones;
+   const r=lastReport();
+   m.topic="第"+S.year+"年"+S.month+"月高管會議";
+   m.dialogue.unshift({who:deptHead("fin").name,role:"fin",emo:"📊",
+    text:"先檢討財報：上月營收 "+(r?fmt(r.revenue):"—")+"、淨利 "+(r?fmt(r.profit):"—")+
+     "。今天的提案都要對數字負責。"});
+   m.step=2;log("🪑 固定高管月會時間到");renderMeeting();return true;}}
+ return false;}
+const _closeMeeting=closeMeeting;
+closeMeeting=function(){if(MTG&&MTG.scheduled&&MTG.phase==="done"){ensureSched();const sc=S.v4.sched;
+  if(MTG.scheduled==="exec"){sc.lastExecDay=S.day;sc.execPostpones=0;
+   sc.nextExecDay=monthBoundaryAfter(S.day);}
+  else{sc.lastShDay=S.day;sc.shPostpones=0;sc.nextShDay=S.day+120;}}
+ return _closeMeeting();};
+const _postpone=meetingPostpone;
+meetingPostpone=function(){if(MTG&&MTG.scheduled){ensureSched();const sc=S.v4.sched;
+  const isSh=MTG.scheduled==="sh";
+  const count=isSh?sc.shPostpones:sc.execPostpones;
+  if(count>=2){log("🚫 會議已延後 2 次，不能再拖了，必須今天拍板！");
+   MTG.dialogue.push({who:"董事長",role:"boss",emo:"🔨",text:"不能再拖了，今天必須有結論。"});
+   MTG.step=MTG.dialogue.length;renderMeeting();return false;}
+  if(isSh){sc.shPostpones++;sc.nextShDay=S.day+3;
+   S.shSupport=clamp(S.shSupport-5,0,100);S.sharePrice=Math.max(5,S.sharePrice*.98);
+   log("⏸️ 股東大會延後 3 天，股東不滿，支持度與股價受影響（延後 "+sc.shPostpones+"/2）");}
+  else{sc.execPostpones++;sc.nextExecDay=S.day+3;
+   S.employees.forEach(e=>e.morale=clamp(e.morale-4,0,100));
+   log("⏸️ 高管會議延後 3 天，主管士氣受影響（延後 "+sc.execPostpones+"/2）");}
+  const m=MTG;MTG=null;$("#eventModal").style.display="none";
+  paused=false;renderBottom();renderAll();saveAuto();return true;}
+ return _postpone();};
+const _tickSched=tickDay;
+tickDay=function(){const before=S?S.day:0;_tickSched();
+ if(S&&!S.over&&S.day!==before)checkSched();};
+const _ipoSched=ipo;
+ipo=function(){const ok=_ipoSched();if(ok){ensureSched();
+  S.v4.sched.nextShDay=S.day+120;S.v4.sched.shPostpones=0;
+  log("🏛️ 上市後股東大會每 4 個月固定召開，下次約 120 天後");}return ok;};
+// 行事曆顯示：今日重點 + 會議頁
+const _renderInfoSched=renderInfo;
+renderInfo=function(tut){_renderInfoSched(tut);if(!S)return;ensureSched();
+ const grid=$("#info .infoGrid");if(!grid)return;const info=nextMeetingInfo();
+ const d=document.createElement("div");d.className="icard wide";
+ d.innerHTML="<h3>📅 會議行事曆</h3>🪑 高管月會："+
+  (info.execIn===0?"<b class='bad'>今天召開</b>":info.execIn+" 天後")+
+  (info.execPostpones?"（已延後 "+info.execPostpones+" 次）":"")+
+  (info.shIn!==null?"<br>🏛️ 股東大會："+(info.shIn===0?"<b class='bad'>今天召開</b>":info.shIn+" 天後")+
+   (info.shPostpones?"（已延後 "+info.shPostpones+" 次）":""):"<br><span class='small'>🏛️ 上市後股東大會每 4 個月召開</span>");
+ grid.appendChild(d);};
+const _renderPanelSched=renderPanel;
+renderPanel=function(){_renderPanelSched();
+ if(panelTab==="meet"&&S){ensureSched();const info=nextMeetingInfo();const P=$("#panel");
+  const d=document.createElement("div");d.className="card";
+  d.innerHTML="<b>📅 固定會議排程</b><br>🪑 高管會議每月 1 日自動召開，下次 "+
+   (info.execIn===0?"今天":info.execIn+" 天後")+"（可延後 3 天，最多 2 次，延後傷士氣）"+
+   "<br>🏛️ 股東大會"+(info.shIn!==null?"每 4 個月自動召開，下次 "+
+    (info.shIn===0?"今天":info.shIn+" 天後")+"（延期傷支持度與股價）":"上市後每 4 個月召開");
+  const h2=P.querySelector("h2");if(h2)h2.after(d);else P.prepend(d);}};
+const _resolveSched=resolveDecision;
+resolveDecision=function(i){const r=_resolveSched(i);
+ if(r&&S&&!S.v4.decisions.length&&!MTG)checkSched();return r;};
+Object.assign(window.__game,{ensureSched,nextMeetingInfo,checkSched,monthBoundaryAfter,resolveDecision,meetingPostpone,closeMeeting,tickDay});
+if(S){ensureSched();renderAll();}
 
 </script>
 </body></html>
