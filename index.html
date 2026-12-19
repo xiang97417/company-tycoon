@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>公司大亨</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:#101722;color:#eef3f8;font-family:"PingFang TC","Microsoft JhengHei",system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+#stage{position:absolute;inset:0}
+#scene{position:absolute;inset:0;width:100%;height:100%;display:block}
+#topbar{position:absolute;top:0;left:0;right:0;height:34px;display:flex;align-items:center;gap:6px;padding:2px 8px;background:rgba(13,20,32,.88);font-size:13px;white-space:nowrap;overflow:hidden;z-index:5}
+#topbar b{color:#ffd76a}.pill{background:#1d2a3f;border:1px solid #33465f;border-radius:999px;padding:2px 8px}
+#ticker{position:absolute;top:38px;left:8px;max-width:78%;background:rgba(13,20,32,.78);border-left:3px solid #ffd76a;border-radius:8px;padding:5px 9px;font-size:13px;z-index:4}
+#tutorial{position:absolute;top:38px;right:8px;background:rgba(64,48,8,.9);border:1px solid #ffd76a;border-radius:10px;padding:6px 10px;font-size:13px;z-index:4;max-width:46%}
+#bottombar{position:absolute;left:0;right:0;bottom:0;height:42px;display:flex;gap:4px;padding:4px;background:rgba(13,20,32,.92);z-index:6}
+#bottombar button{flex:1;background:#22344d;color:#eef3f8;border:1px solid #3a5170;border-radius:9px;font-size:14px;padding:0}
+#bottombar button.on{background:#8a6a14;border-color:#ffd76a}
+button{cursor:pointer}button:active{filter:brightness(1.35)}
+#panel{position:absolute;left:6px;right:6px;bottom:48px;max-height:72%;overflow-y:auto;background:rgba(16,25,40,.96);border:1px solid #3a5170;border-radius:14px;padding:12px;z-index:7;display:none;touch-action:pan-y}
+#panel h2{margin:0 0 8px;font-size:17px;color:#ffd76a}#panel h3{margin:12px 0 6px;font-size:15px}
+.card{background:#1b2a40;border:1px solid #314863;border-radius:10px;padding:9px;margin:7px 0;font-size:14px;line-height:1.5}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.btn{background:#2c4a73;color:#fff;border:1px solid #4a6f9e;border-radius:8px;padding:7px 12px;font-size:14px}
+.btn.gold{background:#8a6a14;border-color:#ffd76a}.btn.red{background:#6e2a2a;border-color:#a34a4a}.btn:disabled{opacity:.4}
+.bar{height:8px;background:#0d1624;border-radius:99px;overflow:hidden;margin:3px 0}.bar>i{display:block;height:100%;background:#58c472}
+.small{font-size:12px;color:#a9bccd}.good{color:#6fe08a}.bad{color:#ff8a8a}.gold{color:#ffd76a}
+#overlay{position:absolute;inset:0;background:rgba(8,12,20,.9);z-index:20;display:flex;align-items:center;justify-content:center;padding:14px}
+#overlay .box{background:#16233a;border:1px solid #ffd76a;border-radius:16px;padding:20px;max-width:560px;width:100%;max-height:94%;overflow-y:auto;touch-action:pan-y}
+#overlay h1{margin:0 0 4px;color:#ffd76a;font-size:30px;text-align:center}
+#overlay input,#overlay select{width:100%;padding:11px;font-size:17px;border-radius:9px;border:1px solid #4a6f9e;background:#0d1624;color:#fff;margin:6px 0}
+.ind{display:flex;gap:6px;flex-wrap:wrap}.ind button{flex:1 1 30%;padding:12px 4px;background:#22344d;color:#fff;border:1px solid #3a5170;border-radius:10px;font-size:15px}
+.ind button.on{background:#8a6a14;border-color:#ffd76a}
+#eventModal{position:absolute;inset:0;background:rgba(8,12,20,.82);z-index:15;display:none;align-items:center;justify-content:center;padding:16px}
+#eventModal .box{background:#16233a;border:1px solid #ffd76a;border-radius:16px;padding:18px;max-width:520px;width:100%}
+#eventModal button{display:block;width:100%;margin:8px 0;text-align:left}
+table{width:100%;border-collapse:collapse;font-size:14px}td{padding:4px 2px;border-bottom:1px solid #2a3d57}
+canvas.chart{width:100%;height:110px;background:#0d1624;border-radius:9px}
+</style></head><body>
+<div id="stage"><canvas id="scene"></canvas></div>
+<div id="topbar"></div><div id="ticker">🏢 公司大亨</div><div id="tutorial"></div>
+<div id="panel"></div>
+<div id="bottombar"></div>
+<div id="eventModal"><div class="box" id="eventBox"></div></div>
+<div id="overlay"></div>
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const rnd=(a,b)=>a+Math.random()*(b-a), ri=(a,b)=>Math.floor(rnd(a,b+1)), pick=a=>a[Math.floor(Math.random()*a.length)];
+function fmt(n){n=Math.round(n);const s=n<0?"-":"";n=Math.abs(n);
+ if(n>=1e8)return s+(n/1e8).toFixed(2)+"億"; if(n>=1e4)return s+(n/1e4).toFixed(1)+"萬"; return s+n.toLocaleString();}
+const INDUSTRIES={
+ tech:{name:"科技",icon:"💻",basePrice:2999,market:9000,dev:60,products:["雲端筆記App","智慧手錶","AI客服系統","資安防護軟體","智慧家居中控","線上會議平台"]},
+ food:{name:"餐飲",icon:"🍜",basePrice:180,market:60000,dev:35,products:["招牌牛肉麵","手搖飲品牌","健康餐盒","烘焙甜點線","冷凍水餃","精品咖啡豆"]},
+ ecom:{name:"電商",icon:"🛒",basePrice:899,market:25000,dev:45,products:["生活選物平台","服飾自有品牌","寵物用品商城","美妝訂閱盒","二手3C平台","生鮮直送"]},
+ game:{name:"遊戲",icon:"🎮",basePrice:490,market:30000,dev:80,products:["武俠手遊","塔防小遊戲","戀愛養成遊戲","賽車競速遊戲","經營模擬遊戲","多人派對遊戲"]},
+ mfg:{name:"製造",icon:"🏭",basePrice:4500,market:5000,dev:70,products:["節能家電","電動自行車","智慧門鎖","空氣清淨機","工業機器人","環保建材"]}};
+const ROLES={eng:"工程師",sales:"業務",mkt:"行銷",cs:"客服",fin:"財務",design:"設計",ops:"營運"};
+const ROLE_SAL={eng:65000,sales:48000,mkt:52000,cs:38000,fin:55000,design:56000,ops:50000};
+const NAMES=["林小芬","陳志豪","王美玲","張家銘","李雅婷","劉俊傑","黃淑芬","吳宗翰","周怡君","徐建宏","蔡佩珊","鄭文彬","謝佳蓉","郭子翔","洪雅雯","曾柏翰","廖心怡","賴承恩","江采潔","何冠廷","羅思妤","高偉倫","蕭雨桐","彭子睿","葉庭安","蘇若涵","莊凱翔","呂欣怡","余承澤","邱詩涵","范姜宇","唐若琳","沈安琪","羅翔","江承","裴文安","許知夏","武晴","龍大","阿豹"];
+const TRAITS=["拚命三郎","點子王","穩重可靠","社交高手","細心謹慎","天生領袖","省錢達人","學習快速"];
+const OFFICES=[{name:"小套房辦公室",rent:18000,cap:8},{name:"共享辦公空間",rent:60000,cap:20},{name:"商辦樓層",rent:180000,cap:50},{name:"企業總部大樓",rent:600000,cap:150},{name:"地標總部園區",rent:1800000,cap:400}];
+const CITIES=["台中","高雄","新竹","台南","桃園","新加坡","東京","首爾"];
+let S=null, panelTab=null, speed=1, paused=false, lastEventDay=-99;
+function newCandidate(){const role=pick(Object.keys(ROLES));const skill=ri(35,95);
+ return{id:Math.random().toString(36).slice(2),name:pick(NAMES),role,skill,
+  salary:Math.round(ROLE_SAL[role]*(0.7+skill/100)*rnd(.9,1.15)/1000)*1000,
+  trait:pick(TRAITS),loyalty:ri(40,90),morale:ri(60,90),fatigue:ri(5,30),level:1,manager:false};}
+function newGame(name,ind,cash){const I=INDUSTRIES[ind];
+ S={name:name||"云卿集團",ind,cash,day:1,month:1,year:1,employees:[],candidates:Array.from({length:6},newCandidate),
+  products:[],rivals:[],office:0,branches:[],loan:0,equity:100,listed:false,sharePrice:0,shares:0,
+  reports:[],log:[],heat:rnd(.85,1.15),tutorial:0,over:false,achieved:[],prodSeq:0,acquired:0,totalProfit:0};
+ const rivalNames=["宏遠集團","星辰科技","大同商行","藍海控股","迅捷實業"];
+ for(let i=0;i<4;i++)S.rivals.push({name:rivalNames[i],power:rnd(.7,1.4),price:I.basePrice*rnd(.85,1.2),quality:ri(45,80),marketing:rnd(.5,1.5),share:0});
+ log("🎉 "+S.name+" 正式成立！先招第一位員工吧。");updateShare();saveAuto();renderAll();}
+function log(m){S.log.unshift("第"+S.year+"年"+S.month+"月 "+m);S.log=S.log.slice(0,60);$("#ticker").textContent=m;}
+function valuation(){const rev=S.reports.length?S.reports[S.reports.length-1].revenue:0;
+ return Math.max(0,S.cash+S.loan*0+rev*12*1.8+OFFICES[S.office].rent*24+S.branches.length*3e6+S.employees.length*2e5-S.loan);}
+function updateShare(){const I=INDUSTRIES[S.ind];let mine=0;
+ S.products.filter(p=>p.status==="selling").forEach(p=>mine+=p.power||0);
+ let tot=mine+2;S.rivals.forEach(r=>tot+=r.power*10);
+ S.myShare=mine/tot*100;S.rivals.forEach(r=>r.share=r.power*10/tot*100);}
+// ===== 核心邏輯 =====
+function hire(id){const i=S.candidates.findIndex(c=>c.id===id);if(i<0)return false;
+ if(S.employees.length>=OFFICES[S.office].cap+S.branches.length*15){log("⚠️ 辦公室坐不下了，先升級辦公室或開分公司");return false;}
+ const c=S.candidates.splice(i,1)[0];S.employees.push(c);S.candidates.push(newCandidate());
+ log("✅ 錄取 "+c.name+"（"+ROLES[c.role]+"，能力"+c.skill+"）");
+ if(S.tutorial===0)S.tutorial=1;renderAll();return true;}
+function fire(id){const i=S.employees.findIndex(e=>e.id===id);if(i<0)return;
+ const e=S.employees.splice(i,1)[0];S.cash-=e.salary;log("👋 開除 "+e.name+"，付資遣費 "+fmt(e.salary));
+ S.employees.forEach(x=>x.morale=clamp(x.morale-4,0,100));renderAll();}
+function raise(id){const e=S.employees.find(x=>x.id===id);if(!e)return;
+ e.salary=Math.round(e.salary*1.1);e.morale=clamp(e.morale+12,0,100);e.loyalty=clamp(e.loyalty+8,0,100);
+ log("💰 "+e.name+" 調薪10%，士氣大振");renderAll();}
+function promote(id){const e=S.employees.find(x=>x.id===id);if(!e||e.manager)return;
+ e.manager=true;e.level++;e.salary=Math.round(e.salary*1.25);e.morale=clamp(e.morale+15,0,100);
+ log("👑 "+e.name+" 升任"+ROLES[e.role]+"主管，部門效率提升");renderAll();}
+function deptPower(role){let p=0,mgr=1;
+ S.employees.filter(e=>e.role===role).forEach(e=>{p+=e.skill*(0.6+e.morale/200)*(1-e.fatigue/250);if(e.manager)mgr=1.25;});
+ return p*mgr;}
+function startProduct(){const I=INDUSTRIES[S.ind];const cost=I.dev*9000;
+ if(S.cash<cost){log("⚠️ 現金不足開發新產品（需"+fmt(cost)+"）");return null;}
+ S.cash-=cost;S.prodSeq++;
+ const used=S.products.map(p=>p.name);const nm=I.products.find(n=>!used.includes(n))||I.products[0]+" "+S.prodSeq+"代";
+ const p={id:"p"+S.prodSeq,name:nm,status:"dev",progress:0,need:I.dev*rnd(.85,1.2),
+  quality:ri(35,55),features:ri(30,55),reputation:50,price:I.basePrice,marketing:30000,age:0,sales:0,revenue:0,power:0};
+ S.products.push(p);log("🛠️ 開始開發「"+nm+"」，投入"+fmt(cost));
+ if(S.tutorial===1)S.tutorial=2;renderAll();return p;}
+function launchProduct(p){p.status="selling";p.age=0;
+ p.quality=clamp(p.quality+deptPower("eng")/14+deptPower("design")/22,10,100);
+ p.features=clamp(p.features+deptPower("design")/16,10,100);
+ log("🚀 「"+p.name+"」上市！品質"+Math.round(p.quality));
+ if(S.tutorial===2)S.tutorial=3;updateShare();}
+function updateProduct(id){const p=S.products.find(x=>x.id===id);if(!p)return;const cost=200000;
+ if(S.cash<cost){log("⚠️ 現金不足更新產品");return;}S.cash-=cost;
+ p.quality=clamp(p.quality+12,0,100);p.features=clamp(p.features+10,0,100);p.age=Math.max(0,p.age-6);p.reputation=clamp(p.reputation+8,0,100);
+ log("🔄 「"+p.name+"」改版更新，口碑回升");renderAll();}
+function setPrice(id,d){const p=S.products.find(x=>x.id===id);if(!p)return;
+ p.price=Math.max(10,Math.round(p.price*(1+d)));renderAll();}
+function setMarketing(id,d){const p=S.products.find(x=>x.id===id);if(!p)return;
+ p.marketing=clamp(p.marketing+d,0,2000000);renderAll();}
+function productDemand(p){const I=INDUSTRIES[S.ind];
+ const priceF=Math.pow(I.basePrice/p.price,1.35);
+ const qualF=.45+p.quality/85, featF=.7+p.features/130, repF=.6+p.reputation/110;
+ const mktF=.55+Math.log10(1+p.marketing/8000)*.75;
+ const salesF=.8+deptPower("sales")/260, csF=.9+deptPower("cs")/500;
+ const lifeF=Math.max(.25,1-p.age*.035);
+ const rivalF=1/(1+S.rivals.reduce((a,r)=>a+r.power,0)*.16);
+ const branchF=1+S.branches.length*.28;
+ return I.market*S.heat*priceF*qualF*featF*repF*mktF*salesF*csF*lifeF*rivalF*branchF/6;}
+function settleMonth(){if(!S||S.over)return null;const I=INDUSTRIES[S.ind];
+ let revenue=0,cogs=0,marketing=0;
+ S.products.filter(p=>p.status==="selling").forEach(p=>{p.age++;
+  const units=Math.max(0,Math.round(productDemand(p)*rnd(.85,1.18)));
+  p.sales=units;p.revenue=units*p.price;p.power=units/900+p.quality/14;
+  revenue+=p.revenue;cogs+=units*p.price*.38;marketing+=p.marketing;
+  p.reputation=clamp(p.reputation+(p.quality>65?2:p.quality<45?-3:0)+deptPower("cs")/90-1,0,100);});
+ const salaries=S.employees.reduce((a,e)=>a+e.salary,0);
+ const rent=OFFICES[S.office].rent+S.branches.length*90000;
+ const ops=20000+S.employees.length*3500+deptPower("ops")*-40;
+ const interest=S.loan*.008;
+ const profit=revenue-cogs-marketing-salaries-rent-Math.max(8000,ops)-interest;
+ S.cash+=profit;S.totalProfit+=profit;
+ const rep={y:S.year,m:S.month,revenue,profit,cash:S.cash,salaries,rent,marketing,cogs};
+ S.reports.push(rep);if(S.reports.length>36)S.reports.shift();
+ // 員工狀態
+ S.employees.forEach(e=>{e.fatigue=clamp(e.fatigue+rnd(2,9)-(e.trait==="拚命三郎"?-3:0),0,100);
+  e.morale=clamp(e.morale+rnd(-4,3)+(profit>0?2:-3),0,100);
+  if(e.fatigue>85&&Math.random()<.3){e.fatigue=25;e.morale=clamp(e.morale-8,0,100);}});
+ const quit=S.employees.filter(e=>(e.morale<28||e.loyalty<25)&&Math.random()<.4);
+ quit.forEach(e=>{S.employees.splice(S.employees.indexOf(e),1);log("😞 "+e.name+" 離職了（士氣太低）");});
+ S.candidates=Array.from({length:6},newCandidate);
+ rivalAct();S.heat=clamp(S.heat+rnd(-.09,.09),.55,1.55);
+ if(S.listed){S.sharePrice=Math.max(5,S.sharePrice*(1+clamp(profit/Math.max(1,revenue),-.3,.3)*.5+rnd(-.06,.06)));}
+ checkMilestones();
+ log("📊 "+S.year+"年"+S.month+"月結算：營收"+fmt(revenue)+"，淨利"+(profit>=0?"+":"")+fmt(profit));
+ S.month++;if(S.month>12){S.month=1;S.year++;}
+ if(S.cash<0){if(S.loan<3000000){const borrow=Math.min(1000000,-S.cash+300000);S.loan+=borrow;S.cash+=borrow;
+   log("🏦 現金見底，緊急貸款"+fmt(borrow));}
+  else{S.over=true;log("💀 資金斷鏈，公司破產了…");showEnding(false);}}
+ updateShare();saveAuto();renderAll();return rep;}
+function rivalAct(){S.rivals.forEach(r=>{const a=Math.random();
+ if(a<.3){r.price*=rnd(.9,.97);log("⚔️ "+r.name+" 降價搶市！");}
+ else if(a<.5){r.marketing*=rnd(1.1,1.4);r.power*=1.04;log("📣 "+r.name+" 大打廣告");}
+ else if(a<.65&&S.employees.length>2){const e=pick(S.employees);
+   if(Math.random()< (100-e.loyalty)/160){S.employees.splice(S.employees.indexOf(e),1);
+     log("🕵️ "+e.name+" 被 "+r.name+" 高薪挖走了！");}}
+ else if(a<.8){r.quality=clamp(r.quality+ri(2,7),0,100);r.power*=1.05;log("🆕 "+r.name+" 推出新產品");}
+ else r.power*=rnd(.96,1.05);r.power=clamp(r.power,.3,3);});}
+function checkMilestones(){const v=valuation();
+ [[1e7,"市值破千萬"],[5e7,"市值破五千萬"],[1e8,"市值破億"],[5e8,"市值破五億"],[1e9,"市值破十億"]].forEach(([t,n])=>{
+  if(v>=t&&!S.achieved.includes(n)){S.achieved.push(n);log("🏆 成就達成："+n+"！");}});}
+function tickDay(){if(!S||S.over||paused)return;S.day++;
+ let devP=deptPower("eng")*.55+deptPower("design")*.3+8;
+ S.products.filter(p=>p.status==="dev").forEach(p=>{p.progress+=devP/30;
+  if(p.progress>=p.need)launchProduct(p);});
+ if(S.day%30===0)settleMonth();
+ else if(S.day-lastEventDay>18&&Math.random()<.05&&S.employees.length>0)randomEvent();
+ renderTop();if(panelTab==="product")renderPanel();}
+// ===== 事件與擴張 =====
+const EVENTS=[
+ {t:"📈 景氣大好，市場熱度上升",d:"訂單湧入，你要怎麼應對？",opts:[
+   ["加班趕工，全力接單",()=>{S.heat=clamp(S.heat+.18,0,1.6);S.employees.forEach(e=>e.fatigue=clamp(e.fatigue+18,0,100));return "熱度大升，但員工累壞了";}],
+   ["穩紮穩打，維持品質",()=>{S.heat=clamp(S.heat+.07,0,1.6);S.products.forEach(p=>p.reputation=clamp(p.reputation+5,0,100));return "口碑提升，熱度小升";}]]},
+ {t:"🧾 原物料漲價",d:"供應商通知成本上漲 20%。",opts:[
+   ["自行吸收，不漲價",()=>{S.cash-=150000;return "花15萬穩住價格，口碑不變";}],
+   ["調漲售價轉嫁",()=>{S.products.forEach(p=>p.price=Math.round(p.price*1.12));return "全產品漲價12%，銷量可能下滑";}],
+   ["換便宜供應商",()=>{S.products.forEach(p=>p.quality=clamp(p.quality-6,0,100));return "省成本，但品質下降";}]]},
+ {t:"🔥 產品在社群爆紅",d:"網紅推薦，你的產品被瘋傳！",opts:[
+   ["趁勢加碼行銷",()=>{S.cash-=200000;S.heat=clamp(S.heat+.22,0,1.7);return "熱度暴增";}],
+   ["低調出貨就好",()=>{S.heat=clamp(S.heat+.08,0,1.7);return "熱度小升";}]]},
+ {t:"😡 負評風波",d:"網路出現大量負評，質疑品質。",opts:[
+   ["公開道歉並補償",()=>{S.cash-=120000;S.products.forEach(p=>p.reputation=clamp(p.reputation+6,0,100));return "花錢消災，口碑回升";}],
+   ["冷處理不回應",()=>{S.products.forEach(p=>p.reputation=clamp(p.reputation-12,0,100));return "口碑大跌";}],
+   ["找公關反擊",()=>{S.cash-=80000;const ok=Math.random()<.6;S.products.forEach(p=>p.reputation=clamp(p.reputation+(ok?4:-16),0,100));return ok?"公關成功，風向逆轉":"反擊失敗，炎上更嚴重";}]]},
+ {t:"🏛️ 政府補助計畫",d:"政府提供創新補助，申請要花時間。",opts:[
+   ["派財務去申請",()=>{const amt=deptPower("fin")>40?600000:250000;S.cash+=amt;return "拿到補助"+fmt(amt);}],
+   ["不申請，專心本業",()=>{S.employees.forEach(e=>e.morale=clamp(e.morale+3,0,100));return "員工士氣小升";}]]},
+ {t:"🎓 明星人才主動應徵",d:"一位業界高手想加入，薪資要求很高。",opts:[
+   ["高薪挖進來",()=>{const c=newCandidate();c.skill=ri(88,99);c.salary=Math.round(c.salary*1.7);S.employees.push(c);return c.name+"（"+ROLES[c.role]+"，能力"+c.skill+"）加入！";}],
+   ["婉拒，預算優先",()=>{S.cash+=0;return "省下人事成本";}]]}];
+function randomEvent(){lastEventDay=S.day;const ev=pick(EVENTS);paused=true;
+ $("#eventBox").innerHTML="<h2 style='color:#ffd76a;margin-top:0'>"+ev.t+"</h2><p>"+ev.d+"</p>"+
+  ev.opts.map((o,i)=>"<button class='btn' data-ev='"+i+"'>"+o[0]+"</button>").join("");
+ $("#eventModal").style.display="flex";
+ $("#eventBox").querySelectorAll("[data-ev]").forEach(b=>b.onclick=()=>{
+  const msg=ev.opts[+b.dataset.ev][1]();log("📌 "+ev.t+" → "+msg);
+  $("#eventModal").style.display="none";paused=false;renderAll();});}
+function upgradeOffice(){const n=S.office+1;if(n>=OFFICES.length)return false;
+ const cost=OFFICES[n].rent*10;if(S.cash<cost){log("⚠️ 現金不足升級辦公室（需"+fmt(cost)+"）");return false;}
+ S.cash-=cost;S.office=n;S.employees.forEach(e=>e.morale=clamp(e.morale+10,0,100));
+ log("🏢 搬進"+OFFICES[n].name+"！可容納"+OFFICES[n].cap+"人");renderAll();return true;}
+function openBranch(){const city=CITIES.find(c=>!S.branches.includes(c));if(!city)return false;
+ const cost=1500000;if(S.cash<cost){log("⚠️ 現金不足開分公司（需150萬）");return false;}
+ S.cash-=cost;S.branches.push(city);log("🌆 "+city+"分公司開幕！銷量與人才上限提升");renderAll();return true;}
+function acquire(){const cost=ri(200,600)*10000;if(S.cash<cost){log("⚠️ 現金不足併購（需約"+fmt(cost)+"）");return false;}
+ S.cash-=cost;S.acquired++;const n=ri(2,5);
+ for(let i=0;i<n;i++){const c=newCandidate();if(S.employees.length<OFFICES[S.office].cap+S.branches.length*15)S.employees.push(c);}
+ S.products.forEach(p=>p.reputation=clamp(p.reputation+4,0,100));S.heat=clamp(S.heat+.05,0,1.6);
+ log("🤝 併購小公司完成，接收"+n+"名員工與客戶");renderAll();return true;}
+function takeLoan(amt){S.loan+=amt;S.cash+=amt;log("🏦 貸款入帳"+fmt(amt)+"（月息0.8%）");renderAll();}
+function repayLoan(){const amt=Math.min(S.loan,S.cash);if(amt<=0)return;S.loan-=amt;S.cash-=amt;log("💸 還款"+fmt(amt));renderAll();}
+function financing(){const v=valuation();const amt=Math.round(v*.15);const dilute=13;
+ if(S.equity-dilute<30){log("⚠️ 股權太低，投資人不願再投");return false;}
+ S.equity-=dilute;S.cash+=amt;log("💼 投資人融資"+fmt(amt)+"，你的股權剩"+S.equity+"%");renderAll();return true;}
+function ipo(){const v=valuation();
+ if(S.listed)return false;
+ if(v<5e7||S.reports.length<6){log("⚠️ 上市門檻：市值5千萬且營運滿6個月（目前市值"+fmt(v)+"）");return false;}
+ S.listed=true;S.sharePrice=Math.round(v/1e6);S.shares=1000000;const raise=Math.round(v*.25);
+ S.cash+=raise;log("🔔 "+S.name+" 正式上市！募資"+fmt(raise)+"，股價"+S.sharePrice+"元");
+ S.achieved.push("成功上市");renderAll();return true;}
+function showEnding(win){$("#overlay").style.display="flex";
+ $("#overlay").innerHTML="<div class='box'><h1>"+(win?"🏆 商業帝國":"💀 公司破產")+"</h1>"+
+ "<p style='text-align:center'>"+S.name+" 經營了 "+S.year+" 年 "+S.month+" 個月<br>累計淨利 "+fmt(S.totalProfit)+
+ "<br>員工 "+S.employees.length+" 人 · 分公司 "+S.branches.length+" 間 · 併購 "+S.acquired+" 家"+
+ "<br>成就："+(S.achieved.join("、")||"無")+"</p>"+
+ "<button class='btn gold' style='width:100%;padding:14px' onclick='showSetup()'>重新創業</button></div>";}
+// ===== 存檔 =====
+function saveAuto(){try{localStorage.setItem("tycoon-auto",JSON.stringify(S));}catch(e){}}
+function saveSlot(n){try{localStorage.setItem("tycoon-slot"+n,JSON.stringify(S));log("💾 已存到存檔"+n);}catch(e){}renderAll();}
+function loadSlot(n){try{const d=localStorage.getItem(n===0?"tycoon-auto":"tycoon-slot"+n);
+ if(!d){log("⚠️ 沒有這個存檔");return false;}S=JSON.parse(d);$("#overlay").style.display="none";
+ log("📂 讀取存檔成功："+S.name);renderAll();return true;}catch(e){return false;}}
+function exportSave(){const t=btoa(unescape(encodeURIComponent(JSON.stringify(S))));
+ const ta=document.createElement("textarea");ta.value=t;document.body.appendChild(ta);ta.select();
+ try{document.execCommand("copy");log("📋 存檔碼已複製");}catch(e){prompt("複製存檔碼",t);}ta.remove();}
+function importSave(){const t=prompt("貼上存檔碼");if(!t)return;
+ try{S=JSON.parse(decodeURIComponent(escape(atob(t.trim()))));log("📂 匯入存檔成功");renderAll();}
+ catch(e){alert("存檔碼無效");}}
+// ===== 介面 =====
+const TABS=[["hr","👥 人事"],["product","📦 產品"],["market","⚔️ 市場"],["finance","💰 財務"],["expand","🚀 擴張"],["menu","☰ 選單"]];
+function renderBottom(){$("#bottombar").innerHTML=TABS.map(([k,n])=>
+ "<button data-tab='"+k+"' class='"+(panelTab===k?"on":"")+"'>"+n+"</button>").join("")+
+ "<button id='pauseBtn'>"+(paused?"▶️":"⏸️")+"</button><button id='speedBtn'>"+speed+"x</button>";
+ $("#bottombar").querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{
+  panelTab=panelTab===b.dataset.tab?null:b.dataset.tab;renderBottom();renderPanel();});
+ $("#pauseBtn").onclick=()=>{paused=!paused;renderBottom();};
+ $("#speedBtn").onclick=()=>{speed=speed>=4?1:speed*2;renderBottom();};}
+function renderTop(){if(!S)return;const v=valuation();
+ $("#topbar").innerHTML="<b>"+S.name+"</b><span class='pill'>"+INDUSTRIES[S.ind].icon+INDUSTRIES[S.ind].name+"</span>"+
+ "<span class='pill'>📅 "+S.year+"年"+S.month+"月</span>"+
+ "<span class='pill'>💵 <b>"+fmt(S.cash)+"</b></span>"+
+ "<span class='pill'>👥 "+S.employees.length+"/"+(OFFICES[S.office].cap+S.branches.length*15)+"</span>"+
+ "<span class='pill'>🏆 市值 "+fmt(v)+"</span>"+
+ (S.listed?"<span class='pill'>📈 股價 "+S.sharePrice.toFixed(1)+"</span>":"")+
+ "<span class='pill'>市佔 "+(S.myShare||0).toFixed(1)+"%</span>";
+ const tut=["🎯 教學1/3：點「人事」招第一位員工","🎯 教學2/3：點「產品」開發第一個產品",
+  "🎯 教學3/3：產品上市後定價、加行銷，等月底結算賺錢",""][S.tutorial]||"";
+ $("#tutorial").textContent=tut;$("#tutorial").style.display=tut?"block":"none";}
+function empCard(e,actions){return "<div class='card'><b>"+e.name+"</b> "+(e.manager?"👑":"")+" "+ROLES[e.role]+
+ " Lv"+e.level+" · 能力<b class='gold'>"+e.skill+"</b> · "+e.trait+"<br>"+
+ "<span class='small'>月薪 "+fmt(e.salary)+" · 忠誠"+e.loyalty+"</span>"+
+ " 士氣<div class='bar'><i style='width:"+e.morale+"%;background:"+(e.morale>50?"#58c472":"#e05a5a")+"'></i></div>"+
+ "疲勞<div class='bar'><i style='width:"+e.fatigue+"%;background:#e0a458'></i></div>"+actions+"</div>";}
+function renderPanel(){const P=$("#panel");if(!panelTab||!S){P.style.display="none";return;}
+ P.style.display="block";let h="";
+ if(panelTab==="hr"){h="<h2>👥 人事管理</h2><h3>候選人（點錄取）</h3>"+
+  S.candidates.map(c=>empCard(c,"<button class='btn gold' onclick=\"hire('"+c.id+"')\">錄取</button>")).join("")+
+  "<h3>員工（"+S.employees.length+"人，月薪總計"+fmt(S.employees.reduce((a,e)=>a+e.salary,0))+"）</h3>"+
+  (S.employees.map(e=>empCard(e,"<div class='row'><button class='btn' onclick=\"raise('"+e.id+"')\">調薪+10%</button>"+
+   (e.manager?"":"<button class='btn' onclick=\"promote('"+e.id+"')\">升主管</button>")+
+   "<button class='btn red' onclick=\"fire('"+e.id+"')\">開除</button></div>")).join("")||"<p>還沒有員工</p>");}
+ else if(panelTab==="product"){const I=INDUSTRIES[S.ind];
+  h="<h2>📦 產品管理</h2><button class='btn gold' onclick='startProduct()'>＋ 開發新產品（"+fmt(I.dev*9000)+"）</button>"+
+  S.products.map(p=>p.status==="dev"?
+   "<div class='card'><b>"+p.name+"</b> 🛠️ 開發中<div class='bar'><i style='width:"+clamp(p.progress/p.need*100,0,100)+"%'></i></div><span class='small'>工程師越多開發越快、品質越好</span></div>":
+   "<div class='card'><b>"+p.name+"</b> · 上市"+p.age+"個月<br>品質"+Math.round(p.quality)+" 功能"+Math.round(p.features)+
+   " 口碑"+Math.round(p.reputation)+"<br>上月銷量 <b>"+p.sales.toLocaleString()+"</b> 營收 <b class='gold'>"+fmt(p.revenue)+"</b>"+
+   "<div class='row'>售價 <b>"+fmt(p.price)+"</b><button class='btn' onclick=\"setPrice('"+p.id+"',-0.1)\">降10%</button>"+
+   "<button class='btn' onclick=\"setPrice('"+p.id+"',0.1)\">漲10%</button></div>"+
+   "<div class='row'>月行銷 <b>"+fmt(p.marketing)+"</b><button class='btn' onclick=\"setMarketing('"+p.id+"',-20000)\">-2萬</button>"+
+   "<button class='btn' onclick=\"setMarketing('"+p.id+"',20000)\">+2萬</button>"+
+   "<button class='btn' onclick=\"updateProduct('"+p.id+"')\">改版更新(20萬)</button></div></div>").join("");}
+ else if(panelTab==="market"){updateShare();
+  h="<h2>⚔️ 市場競爭</h2><p>市場熱度 <b class='gold'>"+S.heat.toFixed(2)+"</b>（1.0為正常）</p>"+
+  "<div class='card'><b>"+S.name+"（你）</b> 市佔 "+S.myShare.toFixed(1)+"%<div class='bar'><i style='width:"+S.myShare+"%;background:#ffd76a'></i></div></div>"+
+  S.rivals.map(r=>"<div class='card'><b>"+r.name+"</b> 市佔 "+r.share.toFixed(1)+"% · 品質"+Math.round(r.quality)+
+   " · 均價"+fmt(r.price)+"<div class='bar'><i style='width:"+r.share+"%;background:#e05a5a'></i></div></div>").join("")+
+  "<h3>公司動態</h3>"+S.log.slice(0,12).map(l=>"<div class='small'>"+l+"</div>").join("");}
+ else if(panelTab==="finance"){const r=S.reports[S.reports.length-1];
+  h="<h2>💰 財務</h2><table><tr><td>現金</td><td><b>"+fmt(S.cash)+"</b></td></tr>"+
+  "<tr><td>貸款</td><td>"+fmt(S.loan)+"（月息0.8%）</td></tr>"+
+  "<tr><td>你的股權</td><td>"+S.equity+"%</td></tr>"+
+  "<tr><td>公司市值</td><td><b class='gold'>"+fmt(valuation())+"</b></td></tr>"+
+  (r?"<tr><td>上月營收</td><td>"+fmt(r.revenue)+"</td></tr><tr><td>上月淨利</td><td class='"+(r.profit>=0?"good":"bad")+"'>"+fmt(r.profit)+"</td></tr>"+
+   "<tr><td>薪資/租金/行銷</td><td>"+fmt(r.salaries)+" / "+fmt(r.rent)+" / "+fmt(r.marketing)+"</td></tr>":"")+"</table>"+
+  "<h3>現金流曲線</h3><canvas class='chart' id='cashChart' width='600' height='110'></canvas>"+
+  "<div class='row' style='margin-top:8px'><button class='btn' onclick='takeLoan(500000)'>貸款50萬</button>"+
+  "<button class='btn' onclick='takeLoan(2000000)'>貸款200萬</button>"+
+  "<button class='btn' onclick='repayLoan()'>還款</button>"+
+  "<button class='btn gold' onclick='financing()'>投資人融資（稀釋13%股權）</button></div>";}
+ else if(panelTab==="expand"){const n=S.office+1;
+  h="<h2>🚀 擴張</h2><div class='card'>目前辦公室：<b>"+OFFICES[S.office].name+"</b>（月租"+fmt(OFFICES[S.office].rent)+"，容納"+OFFICES[S.office].cap+"人）"+
+  (n<OFFICES.length?"<br><button class='btn gold' onclick='upgradeOffice()'>升級到"+OFFICES[n].name+"（"+fmt(OFFICES[n].rent*10)+"）</button>":"<br>已是最高級")+"</div>"+
+  "<div class='card'>分公司："+(S.branches.join("、")||"無")+"<br><button class='btn' onclick='openBranch()'>開分公司（150萬）</button></div>"+
+  "<div class='card'>併購小公司（約200-600萬，接收員工與客戶）<br><button class='btn' onclick='acquire()'>尋找併購目標</button></div>"+
+  "<div class='card'>上市 IPO："+(S.listed?"已上市，股價"+S.sharePrice.toFixed(1)+"元":"市值5千萬+營運6個月可上市，募資市值25%")+
+  (S.listed?"":"<br><button class='btn gold' onclick='ipo()'>申請上市</button>")+"</div>"+
+  "<h3>🏆 成就</h3><p>"+(S.achieved.join("、")||"尚無，市值破千萬有第一個")+"</p>";}
+ else if(panelTab==="menu"){h="<h2>☰ 選單</h2><div class='row'>"+
+  [1,2,3].map(n=>"<button class='btn' onclick='saveSlot("+n+")'>存檔"+n+"</button><button class='btn' onclick='loadSlot("+n+")'>讀檔"+n+"</button>").join("")+
+  "</div><div class='row' style='margin-top:8px'><button class='btn' onclick='exportSave()'>匯出存檔碼</button>"+
+  "<button class='btn' onclick='importSave()'>匯入存檔碼</button>"+
+  "<button class='btn red' onclick='showSetup()'>重新創業</button></div>"+
+  "<p class='small'>玩法：招人→開發產品→定價行銷→月底結算。盯住現金流，擴張辦公室、開分公司、併購，最後上市。現金斷鏈又借不到錢就破產。</p>";}
+ P.innerHTML=h;
+ if(panelTab==="finance")drawChart();}
+function drawChart(){const c=$("#cashChart");if(!c)return;const x=c.getContext("2d");
+ x.clearRect(0,0,600,110);const d=S.reports.map(r=>r.cash);if(d.length<2){x.fillStyle="#a9bccd";x.fillText("營運滿2個月後顯示",10,55);return;}
+ const mx=Math.max(...d,1),mn=Math.min(...d,0);
+ x.strokeStyle="#ffd76a";x.lineWidth=3;x.beginPath();
+ d.forEach((v,i)=>{const px=10+i*(580/(d.length-1)),py=100-(v-mn)/(mx-mn||1)*90;i?x.lineTo(px,py):x.moveTo(px,py);});
+ x.stroke();}
+function renderAll(){renderTop();renderBottom();renderPanel();}
+let selInd="tech",selCash=2000000;
+function showSetup(){const hasAuto=(()=>{try{return !!localStorage.getItem("tycoon-auto");}catch(e){return false;}})();
+ $("#overlay").style.display="flex";
+ $("#overlay").innerHTML="<div class='box'><h1>🏢 公司大亨</h1><p style='text-align:center'>招人、做產品、搶市場，從小套房做到上市</p>"+
+ "<label>公司名稱</label><input id='coName' value='云卿集團' maxlength='12'>"+
+ "<label>選擇行業</label><div class='ind'>"+Object.entries(INDUSTRIES).map(([k,v])=>
+  "<button data-ind='"+k+"' class='"+(k===selInd?"on":"")+"'>"+v.icon+" "+v.name+"</button>").join("")+"</div>"+
+ "<label>起始資金</label><div class='ind'>"+[[1000000,"100萬 挑戰"],[2000000,"200萬 標準"],[5000000,"500萬 寬裕"]].map(([v,n])=>
+  "<button data-cash='"+v+"' class='"+(v===selCash?"on":"")+"'>"+n+"</button>").join("")+"</div>"+
+ "<button class='btn gold' id='startBtn' style='width:100%;padding:15px;font-size:18px;margin-top:14px'>🚀 創業！</button>"+
+ (hasAuto?"<button class='btn' id='contBtn' style='width:100%;padding:12px;margin-top:8px'>📂 繼續上次的公司</button>":"")+"</div>";
+ $("#overlay").querySelectorAll("[data-ind]").forEach(b=>b.onclick=()=>{selInd=b.dataset.ind;showSetup();});
+ $("#overlay").querySelectorAll("[data-cash]").forEach(b=>b.onclick=()=>{selCash=+b.dataset.cash;showSetup();});
+ $("#startBtn").onclick=()=>{$("#overlay").style.display="none";newGame($("#coName").value.trim(),selInd,selCash);};
+ const cb=$("#contBtn");if(cb)cb.onclick=()=>loadSlot(0);}
+// ===== 辦公室場景 =====
+const cv=$("#scene"),ctx=cv.getContext("2d");let W=0,H=0,t0=0;
+function resize(){W=cv.width=innerWidth;H=cv.height=innerHeight;}
+addEventListener("resize",resize);resize();
+const ROLE_COLOR={eng:"#4a90d9",sales:"#e0a458",mkt:"#d94a8a",cs:"#58c472",fin:"#ffd76a",design:"#9a6ad9",ops:"#4ad9c4"};
+function drawScene(t){requestAnimationFrame(drawScene);if(!S)return;
+ const lv=S.office;const sky=["#2a3448","#26334d","#22314d","#1d2c4d","#182a4d"][lv];
+ ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+ // 落地窗與城市夜景
+ const winH=H*.34;ctx.fillStyle="#101c30";ctx.fillRect(0,34,W,winH);
+ for(let i=0;i<40;i++){const bx=(i*97)%W,bh=30+((i*53)%70);
+  ctx.fillStyle="#1a2a44";ctx.fillRect(bx,34+winH-bh,44,bh);
+  ctx.fillStyle="rgba(255,215,106,.8)";
+  for(let j=0;j<6;j++)if((i+j)%3)ctx.fillRect(bx+6+(j%3)*13,34+winH-bh+8+Math.floor(j/3)*16,6,8);}
+ ctx.fillStyle="rgba(255,255,255,.06)";for(let i=0;i<8;i++)ctx.fillRect(i*W/8,34,3,winH);
+ // 地板
+ ctx.fillStyle=["#4a3b2c","#54432f","#5d4b34","#66543a","#6f5d40"][lv];ctx.fillRect(0,34+winH,W,H-34-winH);
+ ctx.strokeStyle="rgba(0,0,0,.18)";for(let i=0;i<12;i++){ctx.beginPath();ctx.moveTo(0,34+winH+i*(H-winH)/11);ctx.lineTo(W,34+winH+i*(H-winH)/11);ctx.stroke();}
+ // 招牌
+ ctx.fillStyle="#ffd76a";ctx.font="bold "+Math.min(30,W/16)+"px sans-serif";ctx.textAlign="center";
+ ctx.fillText("🏢 "+S.name+" · "+OFFICES[lv].name,W/2,34+winH*.42);
+ if(S.listed){ctx.font="bold 16px sans-serif";ctx.fillStyle="#6fe08a";
+  ctx.fillText("📈 已上市 股價 "+S.sharePrice.toFixed(1),W/2,34+winH*.42+26);}
+ // 工位與員工小人
+ const emps=S.employees;const cols=Math.max(2,Math.ceil(Math.sqrt(Math.max(1,emps.length))*1.7));
+ const floorY=34+winH+16,floorH=H-floorY-48;
+ const cellW=W/Math.max(cols,3),cellH=floorH/Math.max(2,Math.ceil(Math.max(1,emps.length)/cols));
+ for(let i=0;i<Math.max(emps.length,4);i++){const cx=(i%cols)*cellW+cellW/2,cy=floorY+Math.floor(i/cols)*cellH+cellH*.62;
+  const dw=Math.min(cellW*.72,110),dh=Math.min(cellH*.34,34);
+  ctx.fillStyle="#7a5c38";ctx.fillRect(cx-dw/2,cy,dw,dh); // 桌子
+  ctx.fillStyle="#222";ctx.fillRect(cx-16,cy-dh*.95,32,dh*.8); // 螢幕
+  ctx.fillStyle="#7fd4ff";ctx.fillRect(cx-13,cy-dh*.9,26,dh*.66);
+  const e=emps[i];if(!e){ctx.fillStyle="rgba(255,255,255,.25)";ctx.font="12px sans-serif";ctx.fillText("空位",cx,cy+dh+14);continue;}
+  const bob=Math.sin(t/280+i*1.7)*2.4,walk=(i%5===0)?Math.sin(t/900+i)*cellW*.16:0;
+  const px=cx+walk,py=cy-dh*.28+bob;
+  ctx.fillStyle=ROLE_COLOR[e.role];ctx.beginPath();ctx.arc(px,py,11,0,7);ctx.fill(); // 身體
+  ctx.fillStyle="#f2c79b";ctx.beginPath();ctx.arc(px,py-15,8,0,7);ctx.fill(); // 頭
+  ctx.fillStyle="#333";ctx.beginPath();ctx.arc(px,py-18,8,Math.PI,0);ctx.fill(); // 頭髮
+  if(e.manager){ctx.fillStyle="#ffd76a";ctx.font="13px sans-serif";ctx.fillText("👑",px,py-28);}
+  ctx.fillStyle="#fff";ctx.font="11px sans-serif";ctx.fillText(e.name,px,cy+dh+14);
+  ctx.fillStyle="rgba(0,0,0,.4)";ctx.fillRect(px-16,cy+dh+18,32,4);
+  ctx.fillStyle=e.morale>50?"#58c472":"#e05a5a";ctx.fillRect(px-16,cy+dh+18,32*e.morale/100,4);}
+ // 盆栽與飲水機
+ ctx.font="26px sans-serif";ctx.fillText("🪴",26,H-58);ctx.fillText("🪴",W-26,H-58);
+ if(lv>=2)ctx.fillText("☕",W/2,H-56);
+ ctx.textAlign="left";}
+requestAnimationFrame(drawScene);
+// ===== 防卡鍵 =====
+let pressed=null;
+addEventListener("pointerdown",e=>{pressed=e.target;});
+["pointerup","pointercancel","pointerleave","lostpointercapture"].forEach(ev=>
+ addEventListener(ev,()=>{if(pressed&&pressed.blur)pressed.blur();pressed=null;},true));
+addEventListener("blur",()=>{pressed=null;});
+document.addEventListener("visibilitychange",()=>{pressed=null;});
+document.addEventListener("contextmenu",e=>e.preventDefault());
+// ===== 主迴圈：1秒=1天 x速度 =====
+setInterval(()=>{for(let i=0;i<speed;i++)tickDay();},1000);
+showSetup();
+window.__game={get S(){return S;},newGame,hire,fire,startProduct,settleMonth,tickDay,upgradeOffice,
+ openBranch,acquire,takeLoan,financing,ipo,valuation,saveSlot,loadSlot,
+ setPaused:v=>paused=v,get paused(){return paused;}};
+</script>
+</body></html>
