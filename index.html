@@ -407,5 +407,225 @@ showSetup();
 window.__game={get S(){return S;},newGame,hire,fire,startProduct,settleMonth,tickDay,upgradeOffice,
  openBranch,acquire,takeLoan,financing,ipo,valuation,saveSlot,loadSlot,
  setPaused:v=>paused=v,get paused(){return paused;}};
+
+// ===== v2：集團/全球/股票/收購/會議/股東大會 =====
+Object.assign(INDUSTRIES,{
+ finance:{name:"金融",icon:"🏦",basePrice:1200,market:15000,dev:65,products:["數位銀行App","保險方案","基金平台","支付錢包","證券下單系統","小額信貸"]},
+ estate:{name:"房地產",icon:"🏠",basePrice:800000,market:120,dev:90,products:["青年住宅案","商辦出租","老屋翻新","智慧社區","停車場經營","共享辦公"]},
+ medical:{name:"醫療",icon:"🏥",basePrice:2500,market:8000,dev:85,products:["遠距診療","健康檢測儀","診所連鎖","保健食品","長照服務","醫療AI判讀"]},
+ entertain:{name:"娛樂影視",icon:"🎬",basePrice:350,market:40000,dev:55,products:["短影音平台","偶像團體","網路劇","直播平台","動畫電影","演唱會經紀"]},
+ logistics:{name:"物流",icon:"🚚",basePrice:160,market:50000,dev:50,products:["宅配車隊","冷鏈物流","倉儲中心","跨境集運","機車快遞","智慧分揀"]},
+ energy:{name:"能源",icon:"⚡",basePrice:6000,market:4000,dev:95,products:["太陽能電廠","儲能電池","充電站網","風力發電","節能顧問","氫能設備"]},
+ auto:{name:"汽車",icon:"🚗",basePrice:650000,market:300,dev:100,products:["電動車","共享汽車","車用零件","自動駕駛套件","充電樁","中古車平台"]}});
+const STAGES=[{name:"小公司",title:"創辦人",need:0},{name:"中型企業",title:"總經理",need:1e7},
+ {name:"大型企業",title:"董事長",need:1e8},{name:"集團",title:"集團總裁",need:5e8},
+ {name:"跨國集團",title:"商業大亨",need:2e9}];
+const WORLD_CITIES=[["台北",82,38,1],["台中",81,40,1],["高雄",81,43,1],["東京",88,32,3],
+ ["上海",83,35,3],["首爾",85,32,3],["新加坡",76,52,3],["雪梨",90,78,4],["杜拜",62,40,4],
+ ["倫敦",47,26,5],["巴黎",48,29,5],["紐約",24,32,6],["洛杉磯",12,36,6],["聖保羅",32,72,6]];
+const SUB_NAMES=["星月","宏圖","藍海","迅捷","天工","瑞豐","啟明","恆昌","遠景","金石","雲端","極光"];
+const TARGET_NAMES=["宏遠實業","星辰控股","大同商行","藍海集團","迅捷科技","瑞豐食品","天工製造","啟明醫療","恆昌物流","遠景能源","金石地產","極光影視"];
+function stageIdx(){if(!S)return 0;const v=valuation();let i=0;
+ STAGES.forEach((s,k)=>{if(v>=s.need)i=k;});
+ if(i>=3&&S.subsidiaries&&S.subsidiaries.length<2)i=2;
+ if(i>=4&&(!S.branches.some(b=>WORLD_CITIES.find(c=>c[0]===b&&c[3]>=5))))i=3;
+ return i;}
+function ensureV2(){if(!S)return;
+ S.subsidiaries=S.subsidiaries||[];S.targets=S.targets||[];S.meetings=S.meetings||0;
+ S.stockHist=S.stockHist||[];S.totalShares=S.totalShares||0;S.myShares=S.myShares||0;
+ S.sentiment=S.sentiment??0;S.shSupport=S.shSupport??70;S.lastShYear=S.lastShYear||0;
+ S.indCycle=S.indCycle||{};Object.keys(INDUSTRIES).forEach(k=>{if(S.indCycle[k]==null)S.indCycle[k]=rnd(.8,1.2);});
+ if(S.listed&&!S.totalShares){S.totalShares=1000000;S.myShares=Math.round(1000000*S.equity/100);}
+ if(!S.targets.length)refreshTargets();}
+function refreshTargets(){if(!S)return;const keys=Object.keys(INDUSTRIES);
+ S.targets=Array.from({length:5},()=>{const ind=pick(keys);const mv=ri(80,900)*100000;
+  return{id:Math.random().toString(36).slice(2),name:pick(TARGET_NAMES),ind,mv,
+   revenue:Math.round(mv*rnd(.4,1.1)),ask:Math.round(mv*rnd(1.05,1.45)),rounds:0};});}
+function subMonthly(){let inc=0;S.subsidiaries.forEach(s=>{const cyc=S.indCycle[s.ind]||1;
+  s.lastRev=Math.round(s.baseRev*cyc*rnd(.85,1.2));const profit=Math.round(s.lastRev*rnd(.08,.22));
+  s.lastProfit=profit;inc+=profit;});return inc;}
+function foundSub(city){ensureV2();if(stageIdx()<1){log("⚠️ 階段不足：市值破千萬成為中型企業後可設子公司");return false;}
+ const cost=3000000;if(S.cash<cost){log("⚠️ 現金不足設子公司（需300萬）");return false;}
+ S.cash-=cost;const ind=pick(Object.keys(INDUSTRIES));
+ const sub={name:pick(SUB_NAMES)+INDUSTRIES[ind].name,city:city||"台北",ind,gm:pick(NAMES),
+  baseRev:ri(60,220)*10000,lastRev:0,lastProfit:0,level:1};
+ S.subsidiaries.push(sub);if(city&&!S.branches.includes(city))S.branches.push(city);
+ log("🏢 子公司「"+sub.name+"」在"+sub.city+"成立，總經理"+sub.gm);renderAll();return true;}
+function openCity(name){ensureV2();const c=WORLD_CITIES.find(x=>x[0]===name);if(!c)return false;
+ if(S.branches.includes(name)){log("📍 "+name+"已有據點，可在此設子公司");return foundSub(name);}
+ const cost=c[3]*1200000;if(S.cash<cost){log("⚠️ 現金不足進駐"+name+"（需"+fmt(cost)+"）");return false;}
+ S.cash-=cost;S.branches.push(name);
+ log("🌍 進駐"+name+"！全球據點 "+S.branches.length+" 處");renderAll();return true;}
+function stockDaily(){if(!S.listed)return;const rep=S.reports[S.reports.length-1];
+ const earn=rep?clamp(rep.profit/Math.max(1,rep.revenue),-.4,.4):0;
+ S.sentiment=clamp(S.sentiment+rnd(-.04,.04),-.3,.3);
+ const chg=earn*.12+S.sentiment*.05+rnd(-.035,.035);
+ S.sharePrice=Math.max(3,S.sharePrice*(1+chg));
+ S.stockHist.push(+S.sharePrice.toFixed(2));if(S.stockHist.length>90)S.stockHist.shift();
+ if(S.myShares/S.totalShares<.25&&Math.random()<.01)
+  log("⚠️ 警告：你的持股低於25%，有被惡意收購風險！快回購股票");}
+function issueShares(){ensureV2();if(!S.listed)return false;
+ const add=Math.round(S.totalShares*.1),raise=Math.round(add*S.sharePrice*.95);
+ S.totalShares+=add;S.cash+=raise;S.sharePrice*=.97;
+ log("📈 增發股票 "+add.toLocaleString()+" 股，籌資"+fmt(raise)+"，你的持股降至"+(S.myShares/S.totalShares*100).toFixed(1)+"%");
+ renderAll();return true;}
+function buyback(){ensureV2();if(!S.listed)return false;
+ const n=Math.round(S.totalShares*.05),cost=Math.round(n*S.sharePrice);
+ if(S.cash<cost){log("⚠️ 現金不足回購（需"+fmt(cost)+"）");return false;}
+ S.cash-=cost;S.myShares+=n;S.sharePrice*=1.03;
+ log("🛡️ 回購 "+n.toLocaleString()+" 股，你的持股升至"+(S.myShares/S.totalShares*100).toFixed(1)+"%");
+ renderAll();return true;}
+function dividend(){ensureV2();if(!S.listed)return false;
+ const per=Math.max(1,Math.round(S.sharePrice*.03)),total=per*S.totalShares;
+ if(S.cash<total){log("⚠️ 現金不足配息（需"+fmt(total)+"）");return false;}
+ S.cash-=total;S.cash+=per*S.myShares;S.shSupport=clamp(S.shSupport+10,0,100);S.sharePrice*=1.02;
+ log("💸 配息每股"+per+"元，股東滿意，支持度上升");renderAll();return true;}
+function negotiate(id,ratio){ensureV2();const t=S.targets.find(x=>x.id===id);if(!t)return false;
+ if(stageIdx()<1){log("⚠️ 成為中型企業（市值千萬）後才能收購公司");return false;}
+ const offer=Math.round(t.ask*ratio);
+ if(S.cash<offer){log("⚠️ 現金不足出價"+fmt(offer));return false;}
+ t.rounds++;
+ if(ratio>=1||Math.random()<ratio-.25){S.cash-=offer;S.acquired++;
+  const sub={name:t.name,city:pick(WORLD_CITIES)[0],ind:t.ind,gm:pick(NAMES),
+   baseRev:Math.round(t.revenue/12),lastRev:0,lastProfit:0,level:2};
+  S.subsidiaries.push(sub);S.targets=S.targets.filter(x=>x.id!==id);
+  log("🤝 收購成功！「"+t.name+"」以"+fmt(offer)+"成為子公司（"+INDUSTRIES[t.ind].name+"業）");
+  if(S.targets.length<3)refreshTargets();renderAll();return true;}
+ t.ask=Math.round(t.ask*rnd(.92,.98));
+ log("💬 「"+t.name+"」拒絕出價，反價降至"+fmt(t.ask)+"，再談看看");renderAll();return false;}
+function hostile(id){ensureV2();const t=S.targets.find(x=>x.id===id);if(!t)return false;
+ return negotiate(id,1.25);}
+const MEETINGS=[
+ {t:"擴張計畫",d:"高層提議加速開分公司，搶市佔。",opts:[
+  ["全力擴張",()=>{S.heat=clamp(S.heat+.1,0,1.7);S.employees.forEach(e=>e.fatigue=clamp(e.fatigue+8,0,100));return "市佔衝刺，員工加班";}],
+  ["穩健成長",()=>{S.employees.forEach(e=>e.morale=clamp(e.morale+4,0,100));return "士氣上升，節奏穩健";}]]},
+ {t:"加薪與福利",d:"主管反映同業挖角嚴重，建議加薪。",opts:[
+  ["全員加薪8%",()=>{S.employees.forEach(e=>{e.salary=Math.round(e.salary*1.08);e.morale=clamp(e.morale+12,0,100);e.loyalty=clamp(e.loyalty+10,0,100);});return "忠誠與士氣大升，人事成本增加";}],
+  ["只加績效獎金",()=>{S.cash-=S.employees.length*15000;S.employees.forEach(e=>e.morale=clamp(e.morale+6,0,100));return "發獎金，士氣小升";}],
+  ["暫不調整",()=>{S.employees.forEach(e=>e.morale=clamp(e.morale-7,0,100));return "員工失望，士氣下降";}]]},
+ {t:"新產品策略",d:"研發部門提議投入新產品線。",opts:[
+  ["批准研發預算",()=>{S.cash-=300000;S.products.forEach(p=>p.quality=clamp(p.quality+5,0,100));return "產品品質提升";}],
+  ["先賣好現有產品",()=>{S.products.forEach(p=>p.marketing+=30000);return "行銷加碼";}]]},
+ {t:"行銷戰",d:"對手大打廣告，行銷主管請戰。",opts:[
+  ["正面迎戰",()=>{S.cash-=250000;S.heat=clamp(S.heat+.12,0,1.7);return "熱度上升，燒錢換市佔";}],
+  ["避其鋒芒",()=>{S.heat=clamp(S.heat-.04,0,1.7);return "省錢，但聲量被蓋過";}]]},
+ {t:"組織調整",d:"營運主管建議裁撤冗員、精簡流程。",opts:[
+  ["精簡組織",()=>{const n=Math.min(2,S.employees.length);for(let i=0;i<n;i++)S.employees.pop();
+    S.employees.forEach(e=>e.morale=clamp(e.morale-10,0,100));return "裁員"+n+"人，成本降但士氣傷";}],
+  ["不裁員，培訓升級",()=>{S.cash-=120000;S.employees.forEach(e=>{e.skill=clamp(e.skill+3,0,100);e.morale=clamp(e.morale+5,0,100);});return "全員能力+3";}]]}];
+function startMeeting(){ensureV2();const m=pick(MEETINGS);paused=true;S.meetings++;
+ const mgrs=S.employees.filter(e=>e.manager).slice(0,4);
+ const faces=(mgrs.length?mgrs:S.employees.slice(0,4)).map(e=>"🧑‍💼 "+e.name).join("　")||"（還沒有主管，先招人吧）";
+ $("#eventBox").innerHTML="<h2 style='color:#ffd76a;margin-top:0'>🪑 公司會議："+m.t+"</h2>"+
+  "<div class='card' style='text-align:center'>🪑🪑🪑 會議桌 🪑🪑🪑<br>"+faces+"</div><p>"+m.d+"</p>"+
+  m.opts.map((o,i)=>"<button class='btn' data-mt='"+i+"'>"+o[0]+"</button>").join("");
+ $("#eventModal").style.display="flex";
+ $("#eventBox").querySelectorAll("[data-mt]").forEach(b=>b.onclick=()=>{
+  const msg=m.opts[+b.dataset.mt][1]();log("🪑 會議決議「"+m.t+"」→ "+msg);
+  $("#eventModal").style.display="none";paused=false;renderAll();});
+ return true;}
+function shareholderMeeting(){ensureV2();if(!S.listed){log("⚠️ 上市後才能召開股東大會");return false;}
+ paused=true;S.lastShYear=S.year;
+ const props=[["配息方案：每股配息3%",()=>{dividend();return "配息通過";}],
+  ["重大投資案：擴大海外據點",()=>{S.cash-=2000000;S.heat=clamp(S.heat+.08,0,1.7);S.sharePrice*=1.04;return "投資案通過，股價上漲";}],
+  ["董事改選：你續任董事長",()=>{return "續任成功";}]];
+ $("#eventBox").innerHTML="<h2 style='color:#ffd76a;margin-top:0'>🏛️ 股東大會</h2>"+
+  "<p>你的持股 "+(S.myShares/S.totalShares*100).toFixed(1)+"% · 股東支持度 "+Math.round(S.shSupport)+"%<br>"+
+  "股東提問：「今年股價表現如何？公司有什麼計畫？」</p>"+
+  props.map((p,i)=>"<button class='btn' data-sh='"+i+"'>表決："+p[0]+"</button>").join("");
+ $("#eventModal").style.display="flex";
+ $("#eventBox").querySelectorAll("[data-sh]").forEach(b=>b.onclick=()=>{
+  const support=S.myShares/S.totalShares*100*.6+S.shSupport*.4;
+  const pass=support+rnd(-15,15)>45;let msg;
+  if(pass){msg=props[+b.dataset.sh][1]();S.shSupport=clamp(S.shSupport+5,0,100);}
+  else{msg="議案被否決！股東不滿，股價下跌";S.sharePrice*=.93;S.shSupport=clamp(S.shSupport-12,0,100);
+   if(S.shSupport<20)log("🚨 股東支持度過低，有被罷免董事長的風險！");}
+  log("🏛️ 股東大會 → "+msg);
+  $("#eventModal").style.display="none";paused=false;renderAll();});
+ return true;}
+// 包裝既有函式
+const _newGame=newGame;newGame=function(n,i,c){_newGame(n,i,c);ensureV2();renderAll();};
+const _loadSlot=loadSlot;loadSlot=function(n){const ok=_loadSlot(n);if(ok){ensureV2();renderAll();}return ok;};
+const _settle=settleMonth;settleMonth=function(){ensureV2();
+ Object.keys(S.indCycle).forEach(k=>S.indCycle[k]=clamp(S.indCycle[k]+rnd(-.08,.08),.55,1.6));
+ const inc=subMonthly();const r=_settle();if(r&&inc){S.cash+=inc;
+  log("🏢 子公司本月貢獻淨利 +"+fmt(inc));renderAll();}
+ if(S.listed&&S.year>S.lastShYear&&S.month===6)log("🏛️ 提醒：今年股東大會還沒開，去「會議」召開");
+ return r;};
+const _tick=tickDay;tickDay=function(){ensureV2();_tick();if(S&&!S.over&&!paused)stockDaily();};
+const _ipo=ipo;ipo=function(){const ok=_ipo();if(ok){S.totalShares=1000000;
+ S.myShares=Math.round(1000000*S.equity/100);S.stockHist=[S.sharePrice];S.shSupport=70;renderAll();}return ok;};
+const _renderTop=renderTop;renderTop=function(){_renderTop();if(!S)return;ensureV2();
+ const st=STAGES[stageIdx()];
+ $("#topbar").innerHTML+="<span class='pill'>👑 "+st.name+"·"+st.title+"</span>";};
+TABS.splice(4,0,["group","🌍 集團"],["stock","📈 股票"],["buy","🤝 收購"],["meet","🪑 會議"]);
+function drawWorld(){const c=$("#worldMap");if(!c)return;const x=c.getContext("2d");
+ x.fillStyle="#0d2a44";x.fillRect(0,0,640,320);
+ x.fillStyle="#2e5d3a";
+ [[40,60,150,90],[120,170,80,90],[280,50,90,70],[330,130,80,80],[400,45,180,110],[470,170,90,60],[540,230,70,45]]
+ .forEach(([a,b,w,h])=>{x.beginPath();x.ellipse(a+w/2,b+h/2,w/2,h/2,.3,0,7);x.fill();});
+ WORLD_CITIES.forEach(([name,px,py])=>{const has=S.branches.includes(name);
+  x.fillStyle=has?"#ffd76a":"#9fd4ff";x.beginPath();x.arc(px*6.4,py*3.2,has?7:5,0,7);x.fill();
+  x.fillStyle="#fff";x.font="13px sans-serif";x.fillText(name,px*6.4+9,py*3.2+4);});}
+function drawStock(){const c=$("#stockChart");if(!c)return;const x=c.getContext("2d");
+ x.clearRect(0,0,600,110);const d=S.stockHist;if(d.length<2){x.fillStyle="#a9bccd";x.fillText("上市後股價走勢顯示於此",10,55);return;}
+ const mx=Math.max(...d),mn=Math.min(...d);
+ x.strokeStyle=d[d.length-1]>=d[0]?"#6fe08a":"#ff8a8a";x.lineWidth=3;x.beginPath();
+ d.forEach((v,i)=>{const px=10+i*(580/(d.length-1)),py=100-(v-mn)/((mx-mn)||1)*90;i?x.lineTo(px,py):x.moveTo(px,py);});
+ x.stroke();}
+const _renderPanel=renderPanel;
+renderPanel=function(){ensureV2();const P=$("#panel");
+ if(!["group","stock","buy","meet"].includes(panelTab)||!S){_renderPanel();return;}
+ P.style.display="block";let h="";const st=stageIdx();
+ if(panelTab==="group"){h="<h2>🌍 集團與全球據點</h2>"+
+  "<p>階段：<b class='gold'>"+STAGES[st].name+"</b>（"+STAGES[st].title+"）"+
+  (st<4?"，下一階段「"+STAGES[st+1].name+"」需市值 "+fmt(STAGES[st+1].need):"，已是最高階段")+"</p>"+
+  "<canvas id='worldMap' width='640' height='320' style='width:100%;border-radius:10px'></canvas>"+
+  "<h3>城市據點（點城市進駐/設子公司）</h3><div class='row'>"+
+  WORLD_CITIES.map(([name,,,tier])=>"<button class='btn "+(S.branches.includes(name)?"gold":"")+
+   "' onclick=\"openCity('"+name+"')\">"+(S.branches.includes(name)?"⭐":"📍")+name+"（"+fmt(tier*1200000)+"）</button>").join("")+"</div>"+
+  "<h3>子公司（"+S.subsidiaries.length+"家）</h3>"+
+  (S.subsidiaries.map(s=>"<div class='card'><b>"+s.name+"</b> "+INDUSTRIES[s.ind].icon+INDUSTRIES[s.ind].name+
+   "業 · "+s.city+"<br><span class='small'>總經理 "+s.gm+" · 行業景氣 "+(S.indCycle[s.ind]||1).toFixed(2)+
+   " · 上月營收 "+fmt(s.lastRev)+" · 淨利 <b class='good'>"+fmt(s.lastProfit)+"</b></span></div>").join("")||
+   "<p>還沒有子公司。成為中型企業（市值千萬）後可設子公司或收購。</p>")+
+  "<button class='btn gold' onclick=\"foundSub()\">＋ 新設子公司（300萬，跨行業）</button>";}
+ else if(panelTab==="stock"){if(!S.listed)h="<h2>📈 股票</h2><p>尚未上市。市值5千萬＋營運6個月後，去「擴張」申請 IPO 上市。</p>";
+  else{const mcap=S.sharePrice*S.totalShares;
+   h="<h2>📈 股票市場</h2><table>"+
+   "<tr><td>股價</td><td><b class='gold'>"+S.sharePrice.toFixed(1)+" 元</b></td></tr>"+
+   "<tr><td>市值</td><td>"+fmt(mcap)+"</td></tr>"+
+   "<tr><td>流通股</td><td>"+S.totalShares.toLocaleString()+" 股</td></tr>"+
+   "<tr><td>你的持股</td><td>"+S.myShares.toLocaleString()+" 股（"+(S.myShares/S.totalShares*100).toFixed(1)+"%）"+
+   (S.myShares/S.totalShares<.25?" <span class='bad'>⚠️ 惡意收購風險</span>":"")+"</td></tr>"+
+   "<tr><td>市場情緒</td><td>"+(S.sentiment>0.05?"樂觀":S.sentiment<-0.05?"悲觀":"中性")+"</td></tr>"+
+   "<tr><td>股東支持度</td><td>"+Math.round(S.shSupport)+"%</td></tr></table>"+
+   "<canvas class='chart' id='stockChart' width='600' height='110'></canvas>"+
+   "<div class='row' style='margin-top:8px'><button class='btn gold' onclick='issueShares()'>增發股票籌資</button>"+
+   "<button class='btn' onclick='buyback()'>回購股票</button>"+
+   "<button class='btn' onclick='dividend()'>配股配息</button></div>"+
+   "<p class='small'>股價受每月財報、市場情緒與事件影響。增發籌資但稀釋持股；回購鞏固控制權。</p>";}}
+ else if(panelTab==="buy"){h="<h2>🤝 收購市場</h2>"+
+  (st<1?"<p>成為中型企業（市值千萬）後才能收購別的公司。</p>":"")+
+  S.targets.map(t=>"<div class='card'><b>"+t.name+"</b> "+INDUSTRIES[t.ind].icon+INDUSTRIES[t.ind].name+
+   "業<br><span class='small'>市值 "+fmt(t.mv)+" · 年營收 "+fmt(t.revenue)+" · 要價 <b class='gold'>"+fmt(t.ask)+"</b>"+
+   (t.rounds?" · 已談判"+t.rounds+"輪":"")+"</span>"+
+   "<div class='row'><button class='btn' onclick=\"negotiate('"+t.id+"',0.8)\">出價8折談判</button>"+
+   "<button class='btn' onclick=\"negotiate('"+t.id+"',0.95)\">出價95折</button>"+
+   "<button class='btn gold' onclick=\"negotiate('"+t.id+"',1)\">照要價收購</button>"+
+   "<button class='btn red' onclick=\"hostile('"+t.id+"')\">敵意收購(+25%)</button></div></div>").join("")+
+  "<button class='btn' onclick='refreshTargets();renderPanel()'>🔄 換一批目標</button>";}
+ else if(panelTab==="meet"){h="<h2>🪑 會議</h2>"+
+  "<div class='card'>公司會議（已開 "+S.meetings+" 次）<br><span class='small'>週會/高層會議：擴張、加薪、新產品、行銷戰、組織調整，決策影響士氣效率營收</span>"+
+  "<br><button class='btn gold' onclick='startMeeting()'>召開公司會議</button></div>"+
+  "<div class='card'>股東大會<br><span class='small'>"+(S.listed?"配息、重大投資、董事改選投票，支持度影響股價與董事長地位":"上市後才能召開")+"</span>"+
+  "<br><button class='btn gold' onclick='shareholderMeeting()'>召開股東大會</button></div>"+
+  "<h3>主管陣容</h3>"+(S.employees.filter(e=>e.manager).map(e=>"<div class='small'>👑 "+e.name+"（"+ROLES[e.role]+"主管）</div>").join("")||"<p class='small'>還沒有主管，去人事升任員工</p>");}
+ P.innerHTML=h;
+ if(panelTab==="group")drawWorld();
+ if(panelTab==="stock")drawStock();};
+Object.assign(window.__game,{stageIdx,foundSub,openCity,negotiate,hostile,issueShares,buyback,
+ dividend,startMeeting,shareholderMeeting,refreshTargets,ensureV2,stockDaily});
+if(S)renderAll();
 </script>
 </body></html>

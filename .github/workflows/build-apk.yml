@@ -49,6 +49,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1
-          name: 公司大亨 v1 APK
+          name: 公司大亨 v2 APK
           body: 安卓 APK，內嵌遊戲本體，沒網路也能玩。網頁版 https://xiang97417.github.io/company-tycoon/
           files: company-tycoon.apk
