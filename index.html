@@ -1843,13 +1843,19 @@ renderPanel=function(){ensureOrg();
 const _renderPanelScene=renderPanel;
 renderPanel=function(){_renderPanelScene();
  if(panelTab==="expand"&&S){const P=$("#panel");
-  P.innerHTML=P.innerHTML
-   .replace("目前辦公室：<b>"+OFFICES[S.office].name+"</b>",
-            "目前據點：<b>"+sceneName()+"</b>")
-   .replace("升級到"+(OFFICES[S.office+1]?OFFICES[S.office+1].name:""),
-            (IND_EXPAND[S.ind]||"升級")+"："+sceneName(S.office+1));
-  if(!$("#panelClose")){const pc=document.createElement("button");pc.id="panelClose";
-   pc.textContent="✕";pc.onclick=()=>{panelTab=null;renderBottom();renderPanel();};P.prepend(pc);}}};
+  // v9 修復：不可用 P.innerHTML=P.innerHTML.replace(...)，序列化重寫會銷毀
+  // 已綁定的 onclick（關閉按鈕故障根源）。改走文字節點替換，保留事件。
+  const reps=[["目前辦公室：","目前據點："],[OFFICES[S.office].name,sceneName()]];
+  if(OFFICES[S.office+1])reps.push(["升級到"+OFFICES[S.office+1].name,
+   (IND_EXPAND[S.ind]||"升級")+"："+sceneName(S.office+1)]);
+  const walker=document.createTreeWalker(P,NodeFilter.SHOW_TEXT);
+  let tn;while(tn=walker.nextNode()){let t=tn.nodeValue;
+   reps.forEach(([a,b])=>{if(a&&t.includes(a))t=t.split(a).join(b);});
+   if(t!==tn.nodeValue)tn.nodeValue=t;}
+  // 關閉按鈕一律重新綁定，確保 handler 不遺失
+  let pc=$("#panelClose");
+  if(!pc){pc=document.createElement("button");pc.id="panelClose";pc.textContent="✕";P.prepend(pc);}
+  pc.onclick=()=>{panelTab=null;renderBottom();renderPanel();};}};
 Object.assign(window.__game,{newGame,foundSub,ensureOrg,sceneName,addDept,mergeDepts,removeDept,setStructure,
  moveHQ,sellSub,splitSub,mergeSubs,transferEmp,demote,actingManager,batchRotate,setDeptBudget,
  marketResponse,subMarketShare,migrateRoles,startingTeam,indRoleKeys});
@@ -3459,6 +3465,241 @@ Object.assign(window.__game,{ensureV8,hrStaff,hrHead,hrPower,setHrSetting,setRol
  candidatePasses,autoRecruit,startInterview,askInterview,interviewVerdict,
  secondInterview,interviewHire,interviewReject,tickDay,settleMonth,fire,newGame,loadSlot});
 if(S){ensureV8();renderAll();}
+
+
+// ===== v9：自定義部門 / 合併自定義 / 人事部加入部門序列 / 關閉按鈕全面修復 =====
+let _deptSeq=0;
+function deptUid(){return "dept_"+Date.now().toString(36)+"_"+(++_deptSeq)+"_"+ri(100,999);}
+const DEPT_ICONS=["🏢","👥","🚀","💡","🌍","🎯","🛠️","📣","💰","🔬","🤝","⭐"];
+const DEPT_COLORS=["#ffd76a","#58c472","#4a90d9","#e05a5a","#9a6ad9","#4ad9c4","#e0a458","#d94a8a"];
+function ensureV9(){if(!S)return null;ensureOrg();ensureV8();
+ const org=S.v4.org;org.depts=org.depts||[];
+ org.depts.forEach((d,i)=>{
+  if(!d.id)d.id=(d.role==="hr"?"dept_hr":"dept_"+(d.role||"x")+"_"+i);
+  if(!d.icon)d.icon=d.role==="hr"?"👥":"🏢";
+  if(!d.color)d.color=d.role==="hr"?"#58c472":"#ffd76a";
+  if(d.desc==null)d.desc=d.role==="hr"?"招聘、培訓、考核、離職面談":
+   ((ROLES[d.role]||"")+"相關業務");
+  if(!d.parent)d.parent="hq";
+  if(d.budget==null)d.budget=0;
+  if(d.headId===undefined)d.headId=null;});
+ // 人事部加入部門序列（正式部門，與其他部門同等管理）
+ if(!org.depts.some(d=>d.role==="hr")&&!org.hrMergedInto){
+  const hr={id:"dept_hr",name:"人事部",role:"hr",icon:"👥",color:"#58c472",
+   desc:"招聘、培訓、考核、離職面談",budget:0,parent:"hq",headId:null,custom:false};
+  org.depts.splice(Math.min(1,org.depts.length),0,hr);}
+ // 主管同步：headId 指向的員工必須存在且為主管
+ org.depts.forEach(d=>{
+  if(d.headId&&!S.employees.some(e=>e.id===d.headId))d.headId=null;});
+ return org;}
+function deptById(id){ensureV9();return S.v4.org.depts.find(d=>d.id===id)||null;}
+function deptMembers(d){if(!d)return[];
+ return S.employees.filter(e=>e.deptId===d.id||
+  (!e.deptId&&d.role&&d.role!=="custom"&&e.role===d.role));}
+function deptHead(d){if(!d)return null;
+ if(d.headId){const h=S.employees.find(e=>e.id===d.headId);if(h)return h;}
+ const ms=deptMembers(d);
+ return ms.find(e=>e.manager)||
+  (d.role==="hr"?hrHead():null)||
+  ms.slice().sort((a,b)=>b.skill-a.skill)[0]||null;}
+function appointDeptHead(deptId,empId){ensureV9();
+ const d=deptById(deptId),e=S.employees.find(x=>x.id===empId);
+ if(!d||!e)return false;
+ e.deptId=d.id;e.manager=true;
+ if(d.role&&d.role!=="custom")e.role=d.role;
+ d.headId=e.id;
+ log("👑 任命 "+e.name+" 為「"+d.name+"」主管");
+ saveAuto();renderAll();return true;}
+function transferToDept(empId,deptId){ensureV9();
+ const d=deptById(deptId),e=S.employees.find(x=>x.id===empId);
+ if(!d||!e)return false;
+ const from=S.employees&&e.deptId?deptById(e.deptId):null;
+ e.deptId=d.id;
+ if(d.role&&d.role!=="custom"){e.role=d.role;}
+ else if(e.role==="hr"&&d.role==="custom"){/* 調出人事部保留人事專長 */}
+ if(d.parent&&d.parent!=="hq")e.subName=d.parent;else delete e.subName;
+ e.morale=clamp(e.morale-3,0,100);
+ log("🔄 "+e.name+" 調入「"+d.name+"」"+(d.role==="hr"?"，加入人事部團隊":""));
+ saveAuto();renderAll();return true;}
+function addDeptCustom(opts){ensureV9();opts=opts||{};
+ const name=String(opts.name||"").trim();
+ if(!name){log("⚠️ 部門名稱不能空白");return false;}
+ if(S.v4.org.depts.some(d=>d.name===name)){log("⚠️ 已有「"+name+"」");return false;}
+ const d={id:deptUid(),name,role:opts.role||"custom",
+  icon:opts.icon||"🏢",color:opts.color||"#ffd76a",
+  desc:String(opts.desc||"自定義部門職責").trim(),
+  budget:clamp(+opts.budget||0,0,1000000),
+  parent:opts.parent||"hq",headId:null,custom:true};
+ S.v4.org.depts.push(d);
+ if(opts.headId){const e=S.employees.find(x=>x.id===opts.headId);
+  if(e){e.deptId=d.id;e.manager=true;d.headId=e.id;
+   if(d.role!=="custom")e.role=d.role;}}
+ log("🏢 新增自定義部門「"+name+"」"+(d.parent!=="hq"?"（隸屬 "+d.parent+"）":"（總部）"));
+ reorgPain(200000,"新增自定義部門「"+name+"」");
+ saveAuto();return d;}
+function mergePreview(ids){ensureV9();
+ const ds=(ids||[]).map(deptById).filter(Boolean);
+ const members=[...new Set(ds.flatMap(d=>deptMembers(d)))];
+ return {depts:ds,memberCount:members.length,
+  budgetSum:ds.reduce((a,d)=>a+(d.budget||0),0),
+  moraleHit:ds.length?-(3+ds.length):0,
+  painDays:30,
+  includesHr:ds.some(d=>d.role==="hr")};}
+function mergeDeptsCustom(ids,opts){ensureV9();opts=opts||{};
+ const pv=mergePreview(ids),ds=pv.depts;
+ if(ds.length<2){log("⚠️ 合併至少要選兩個部門");return false;}
+ const name=String(opts.name||"").trim()||
+  ds.map(d=>d.name.replace(/部$/,"")).join("暨")+"部";
+ if(S.v4.org.depts.some(d=>d.name===name&&!ds.includes(d))){
+  log("⚠️ 已有「"+name+"」");return false;}
+ const members=[...new Set(ds.flatMap(d=>deptMembers(d)))];
+ const nd={id:deptUid(),name,
+  role:ds.some(d=>d.role==="hr")&&ds.length===1?"hr":
+   (opts.role||ds[0].role||"custom"),
+  icon:opts.icon||ds[0].icon||"🏢",
+  color:opts.color||ds[0].color||"#ffd76a",
+  desc:String(opts.desc||ds.map(d=>d.desc).filter(Boolean).join("；")).trim(),
+  budget:opts.budget!=null&&opts.budget!==""?
+   clamp(+opts.budget||0,0,2000000):pv.budgetSum,
+  parent:opts.parent||ds[0].parent||"hq",headId:null,custom:true};
+ // 人事部被合併掉時記錄，避免 ensureV9 又自動加回來
+ if(pv.includesHr&&nd.role!=="hr")S.v4.org.hrMergedInto=nd.id;
+ if(nd.role==="hr")delete S.v4.org.hrMergedInto;
+ S.v4.org.depts=S.v4.org.depts.filter(d=>!ds.includes(d));
+ S.v4.org.depts.push(nd);
+ members.forEach(e=>{e.deptId=nd.id;
+  e.morale=clamp(e.morale+pv.moraleHit,0,100);
+  e.fatigue=clamp(e.fatigue+6,0,100);});
+ let head=opts.headId?S.employees.find(e=>e.id===opts.headId):null;
+ if(!head)head=members.filter(e=>e.manager)
+  .sort((a,b)=>b.skill-a.skill)[0]||
+  members.slice().sort((a,b)=>b.skill-a.skill)[0];
+ if(head){head.deptId=nd.id;head.manager=true;nd.headId=head.id;}
+ log("🔀 合併 "+ds.map(d=>d.name).join("＋")+" →「"+name+"」（"+members.length+" 人併入）");
+ reorgPain(150000,ds.map(d=>d.name).join("與")+"合併為「"+name+"」");
+ saveAuto();return nd;}
+// 舊按鈕改走自定義表單（不再隨機新增/隨機合併）
+addDept=function(){panelTab="org";renderBottom();renderPanel(true);
+ const el=document.querySelector("#deptCustomName");
+ if(el){el.focus();el.scrollIntoView({block:"center"});}
+ log("🏢 在下方填寫自定義部門（名稱/圖示/顏色/職責/預算/主管/隸屬）");
+ return true;};
+mergeDepts=function(){panelTab="org";renderBottom();renderPanel(true);
+ const el=document.querySelector("#mergeDeptBox");
+ if(el)el.scrollIntoView({block:"center"});
+ log("🔀 在下方勾選要合併的部門，可自訂合併後名稱/主管/預算");
+ return true;};
+// 人事部不可被裁撤到消失：裁撤人事部改為提醒（合併則走 mergeDeptsCustom）
+const _removeDept9=removeDept;
+removeDept=function(i){ensureV9();const d=S.v4.org.depts[i];
+ if(d&&d.role==="hr"){log("⚠️ 人事部是正式部門，不能裁撤；可與其他部門合併");
+  renderAll();return false;}
+ return _removeDept9(i);};
+// ===== 關閉按鈕全面修復：每次 render 後確保存在且 handler 已綁定 =====
+function ensurePanelClose(){const P=$("#panel");if(!P)return null;
+ if(P.style.display==="none"||!panelTab)return null;
+ let pc=P.querySelector("#panelClose");
+ if(!pc){pc=document.createElement("button");pc.id="panelClose";
+  pc.textContent="✕";pc.title="關閉";P.prepend(pc);}
+ pc.style.pointerEvents="auto";pc.style.zIndex="50";
+ pc.onclick=function(ev){if(ev)ev.stopPropagation();
+  panelTab=null;renderBottom();renderPanel(true);};
+ return pc;}
+function escHtml(s){return String(s==null?"":s)
+ .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
+ .replace(/"/g,"&quot;");}
+function deptCustomHtml(){ensureV9();const org=S.v4.org;
+ const parentOpts=["<option value='hq'>總部</option>"].concat(
+  S.subsidiaries.map(s=>"<option value='"+escHtml(s.name)+"'>子公司："+
+   escHtml(s.name)+"</option>")).join("");
+ const headOpts="<option value=''>（暫不任命）</option>"+S.employees.map(e=>
+  "<option value='"+e.id+"'>"+escHtml(e.name)+"（"+(ROLES[e.role]||e.role)+
+  " 能力"+e.skill+"）</option>").join("");
+ const inp="style='width:100%;min-height:48px;font-size:16px;margin:4px 0;padding:8px;border-radius:9px;border:1px solid #4a6f9e;background:#0d1624;color:#fff'";
+ let h="<h3>🏢 部門序列（共 "+org.depts.length+" 個，含人事部）</h3>"+
+  org.depts.map(d=>{const ms=deptMembers(d),head=deptHead(d);
+   return "<div class='card' style='border-left:6px solid "+d.color+"'><b>"+
+    d.icon+" "+escHtml(d.name)+"</b>"+(d.custom?" <span class='small'>自定義</span>":"")+
+    " · "+ms.length+" 人 · 主管 "+(head?escHtml(head.name):"（無）")+
+    " · 月預算 "+fmt(d.budget)+
+    "<br><span class='small'>"+escHtml(d.desc||"")+" · 隸屬 "+
+    (d.parent==="hq"?"總部":escHtml(d.parent))+"</span></div>";}).join("");
+ h+="<h3>➕ 新增自定義部門</h3><div class='card'>"+
+  "<label>部門名稱<input id='deptCustomName' placeholder='例如：海外事業部' "+inp+"></label>"+
+  "<label>圖示<select id='deptCustomIcon' "+inp+">"+
+  DEPT_ICONS.map(i=>"<option>"+i+"</option>").join("")+"</select></label>"+
+  "<label>顏色<select id='deptCustomColor' "+inp+">"+
+  DEPT_COLORS.map(c=>"<option value='"+c+"' style='background:"+c+"'>"+c+"</option>").join("")+"</select></label>"+
+  "<label>職責說明<input id='deptCustomDesc' placeholder='這個部門負責什麼' "+inp+"></label>"+
+  "<label>月預算（元）<input id='deptCustomBudget' type='number' value='50000' "+inp+"></label>"+
+  "<label>隸屬<select id='deptCustomParent' "+inp+">"+parentOpts+"</select></label>"+
+  "<label>主管任命<select id='deptCustomHead' "+inp+">"+headOpts+"</select></label>"+
+  "<div class='row'><button class='btn gold' onclick='submitAddDeptCustom()'>新增部門</button></div></div>";
+ h+="<h3 id='mergeDeptBox'>🔀 合併部門（自定義）</h3><div class='card'>"+
+  "<span class='small'>勾選兩個以上部門合併，員工自動併入，士氣小幅下降、陣痛期一個月</span>"+
+  org.depts.map(d=>"<label style='display:block;min-height:48px;padding:8px 0'>"+
+   "<input type='checkbox' class='mergeDeptChk' value='"+d.id+
+   "' style='width:24px;height:24px;vertical-align:middle'> "+d.icon+" "+
+   escHtml(d.name)+"（"+deptMembers(d).length+" 人 · 預算 "+fmt(d.budget)+"）</label>").join("")+
+  "<label>合併後名稱<input id='mergeDeptName' placeholder='留空自動組合' "+inp+"></label>"+
+  "<label>合併後主管<select id='mergeDeptHead' "+inp+">"+headOpts+"</select></label>"+
+  "<label>合併後月預算（留空＝原預算加總）<input id='mergeDeptBudget' type='number' placeholder='留空自動加總' "+inp+"></label>"+
+  "<div id='mergePreviewBox' class='small'></div>"+
+  "<div class='row'><button class='btn' onclick='showMergePreview()'>合併預覽</button>"+
+  "<button class='btn gold' onclick='submitMergeDeptsCustom()'>確認合併</button></div></div>";
+ h+="<h3>🔄 調人進部門（含人事部）</h3>"+
+  (S.employees.length?S.employees.map(e=>{
+   const cur=S.v4.org.depts.find(d=>deptMembers(d).includes(e));
+   return "<div class='card'><b>"+escHtml(e.name)+"</b> "+(ROLES[e.role]||e.role)+
+    " · 目前 "+(cur?cur.icon+" "+escHtml(cur.name):"未編制")+
+    "<div class='row'><select id='xfer_"+e.id+"' style='flex:1;min-height:52px;font-size:16px;border-radius:9px;background:#0d1624;color:#fff;border:1px solid #4a6f9e'>"+
+    org.depts.map(d=>"<option value='"+d.id+"'"+(cur&&cur.id===d.id?" selected":"")+">"+
+     d.icon+" "+escHtml(d.name)+"</option>").join("")+"</select>"+
+    "<button class='btn gold' onclick=\"transferToDept('"+e.id+
+    "',document.querySelector('#xfer_"+e.id+"').value)\">調入</button></div></div>";
+  }).join(""):"<p class='small'>還沒有員工</p>");
+ return h;}
+function submitAddDeptCustom(){
+ const v=id=>{const el=document.querySelector(id);return el?el.value:"";};
+ const d=addDeptCustom({name:v("#deptCustomName"),icon:v("#deptCustomIcon"),
+  color:v("#deptCustomColor"),desc:v("#deptCustomDesc"),
+  budget:v("#deptCustomBudget"),parent:v("#deptCustomParent"),
+  headId:v("#deptCustomHead")||null});
+ if(d){panelTab="org";renderAll();}return d;}
+function selectedMergeIds(){return [...document.querySelectorAll(".mergeDeptChk:checked")]
+ .map(el=>el.value);}
+function showMergePreview(){const pv=mergePreview(selectedMergeIds());
+ const box=document.querySelector("#mergePreviewBox");
+ const txt=pv.depts.length<2?"請至少勾選兩個部門":
+  "預覽："+pv.depts.map(d=>d.name).join("＋")+" → 共 "+pv.memberCount+
+  " 人併入，預算加總 "+fmt(pv.budgetSum)+"，士氣 "+pv.moraleHit+
+  "，陣痛期 "+pv.painDays+" 天"+(pv.includesHr?"（含人事部，自動招聘功能保留）":"");
+ if(box)box.textContent=txt;return txt;}
+function submitMergeDeptsCustom(){
+ const v=id=>{const el=document.querySelector(id);return el?el.value:"";};
+ const d=mergeDeptsCustom(selectedMergeIds(),{name:v("#mergeDeptName"),
+  headId:v("#mergeDeptHead")||null,budget:v("#mergeDeptBudget")});
+ if(d){panelTab="org";renderAll();}return d;}
+const _renderPanel9=renderPanel;
+renderPanel=function(force){if(S)ensureV9();
+ try{_renderPanel9(force);}catch(err){
+  // 單一面板渲染出錯（如 canvas）不能拖垮整個介面與關閉按鈕
+  console.error("renderPanel",panelTab,err);
+  const P=$("#panel");if(P&&panelTab)P.style.display="block";}
+ if(panelTab==="org"&&S){const P=$("#panel");
+  if(P.style.display!=="none"&&!P.querySelector("#deptCustomName")){
+   const d=document.createElement("div");d.innerHTML=deptCustomHtml();
+   P.appendChild(d);}}
+ ensurePanelClose();};
+const _newGame9=newGame;
+newGame=function(n,i,c){_newGame9(n,i,c);ensureV9();renderAll();};
+const _load9=loadSlot;
+loadSlot=function(n){const ok=_load9(n);if(ok){ensureV9();renderAll();}return ok;};
+Object.assign(window.__game,{ensureV9,deptById,deptMembers,deptHead,
+ appointDeptHead,transferToDept,addDeptCustom,mergePreview,mergeDeptsCustom,
+ submitAddDeptCustom,submitMergeDeptsCustom,showMergePreview,ensurePanelClose,
+ addDept,mergeDepts,removeDept,renderPanel,newGame,loadSlot});
+if(S){ensureV9();renderAll();}
 
 </script>
 </body></html>
