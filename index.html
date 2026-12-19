@@ -3252,7 +3252,7 @@ function hrHead(){const hs=hrStaff();if(!hs.length)return null;
 function hrPower(){const hs=hrStaff(),head=hrHead();
  return Math.round(hs.reduce((a,e)=>a+e.skill,0)+(head?head.skill*.6:0));}
 function setHrSetting(k,val){ensureV8();const st=S.v8.settings;
- if(k==="enabled"||k==="autoHire")st[k]=!!val;
+ if(k==="enabled"||k==="autoHire"||k==="autoFill")st[k]=!!val;
  else if(k==="traitPref")st[k]=val;
  else st[k]=clamp(+val||0,0,10000000);
  log("👥 人事部設定更新："+k+" = "+st[k]);
@@ -3700,6 +3700,131 @@ Object.assign(window.__game,{ensureV9,deptById,deptMembers,deptHead,
  submitAddDeptCustom,submitMergeDeptsCustom,showMergePreview,ensurePanelClose,
  addDept,mergeDepts,removeDept,renderPanel,newGame,loadSlot});
 if(S){ensureV9();renderAll();}
+
+
+// ===== v9b：人事部自動補足人手（不用設置，玩家只要面試）=====
+function ensureAutoFill(){ensureV8();const st=S.v8.settings;
+ if(!st.v9bMigrated){st.v9bMigrated=true;
+  st.autoFill=true;          // 預設自動偵測缺額補人，不用玩家設置
+  st.autoHire=false;         // 預設不自動錄用，玩家面試決定
+  st.enabled=false;          // 舊的手動數值招聘收進進階設定
+  if(st.interviewCap==null)st.interviewCap=3;}
+ if(st.autoFill===undefined)st.autoFill=true;
+ st.interviewCap=clamp(+st.interviewCap||3,1,6);
+ return st;}
+function desiredHeadcount(){ensureV9();
+ const cap=OFFICES[S.office].cap+S.branches.length*15;
+ const live=S.products.filter(p=>p.status!=="dev").length;
+ const want=Math.max(5,S.v4.org.depts.length,
+  4+S.office*6+S.branches.length*3+S.subsidiaries.length*4+live*2);
+ return clamp(want,5,Math.max(5,cap));}
+function neededRoles(){ensureV9();const roles=[];
+ // 空部門優先補人
+ S.v4.org.depts.forEach(d=>{
+  if(d.role&&d.role!=="custom"&&deptMembers(d).length===0)roles.push(d.role);});
+ // 人事部至少 1 人，大公司至少 2 人
+ const hrNeed=S.employees.length>20?2:1;
+ if(hrStaff().length<hrNeed&&!roles.includes("hr"))roles.unshift("hr");
+ // 本行業人最少的職位
+ indRoleKeys().slice().sort((a,b)=>
+  S.employees.filter(e=>e.role===a).length-
+  S.employees.filter(e=>e.role===b).length)
+  .forEach(k=>{if(!roles.includes(k))roles.push(k);});
+ return roles;}
+function vacancyInfo(){const desired=desiredHeadcount();
+ const current=S.employees.length;
+ return {desired,current,vacancies:Math.max(0,desired-current),
+  neededRoles:neededRoles(),
+  queue:(S.v8?S.v8.interviewQueue.length:0)};}
+function autoFillInterviews(force){ensureAutoFill();const st=S.v8.settings;
+ if(st.autoFill===false)return 0;
+ // 清掉失效的面試名單
+ S.v8.interviewQueue=S.v8.interviewQueue.filter(id=>
+  S.candidates.some(c=>c.id===id));
+ const info=vacancyInfo();
+ const slots=Math.min(st.interviewCap-S.v8.interviewQueue.length,
+  info.vacancies-S.v8.interviewQueue.length);
+ if(slots<=0){updateBell();return 0;}
+ const need=info.neededRoles;let added=0;
+ const sorted=S.candidates.slice().sort((a,b)=>{
+  const ra=need.indexOf(a.role),rb=need.indexOf(b.role);
+  return (ra<0?99:ra)-(rb<0?99:rb)||b.skill-a.skill;});
+ for(const c of sorted){if(added>=slots)break;
+  if(S.v8.interviewQueue.includes(c.id))continue;
+  if(c.skill<40)continue;
+  S.v8.interviewQueue.push(c.id);added++;}
+ // 候選人不夠，人事部主動找（節奏：每天最多新找 1 位，強制時不限）
+ while(added<slots&&(force||S.day-S.v8.lastGenDay>=1)){
+  S.v8.lastGenDay=S.day;
+  const role=need[added%Math.max(1,need.length)]||"ops";
+  const c=newCandidate();c.role=role;
+  c.skill=clamp(c.skill+Math.round(hrPower()/10),45,97);
+  c.salary=Math.round((ROLE_SAL[role]||50000)*(0.7+c.skill/100)/1000)*1000;
+  enrichCandidate(c);c.salaryExpect=Math.round(c.salary*rnd(.95,1.2)/1000)*1000;
+  S.candidates.push(c);S.v8.interviewQueue.push(c.id);added++;
+  if(!force)break;}
+ if(added)log("🎤 人事部自動補人：找到 "+added+" 位候選人，待面試 "+
+  S.v8.interviewQueue.length+" 人（缺額 "+info.vacancies+"，你只要面試就好）");
+ updateBell();saveAuto();return added;}
+// 舊 autoRecruit 改走自動補人送面試；進階設定開啟自動錄用時才走舊流程
+const _autoRecruit9b=autoRecruit;
+autoRecruit=function(force){ensureAutoFill();const st=S.v8.settings;
+ if(st.enabled&&st.autoHire)return _autoRecruit9b(force);
+ return autoFillInterviews(force);};
+// 每日自動偵測缺額（離職/擴張後自動補）
+const _tick9b=tickDay;
+tickDay=function(force){const r=_tick9b(force);
+ if(S&&!S.over)autoFillInterviews(false);return r;};
+// 面試完（錄用/婉拒）後自動補下一位進名單，不塞爆
+const _interviewHire9b=interviewHire;
+interviewHire=function(neg){const ok=_interviewHire9b(neg);
+ autoFillInterviews(false);updateBell();return ok;};
+const _interviewReject9b=interviewReject;
+interviewReject=function(){const ok=_interviewReject9b();
+ autoFillInterviews(false);updateBell();return ok;};
+// 鈴鐺提醒含待面試人數
+const _updateBell9b=updateBell;
+updateBell=function(){_updateBell9b();const b=$("#inboxBell");if(!b||!S)return;
+ const q=S.v8?S.v8.interviewQueue.length:0;
+ const n=inboxCount()+q;
+ const badge=b.querySelector(".badge");
+ if(badge)badge.textContent=n?String(n):"";
+ b.title="待處理 "+inboxCount()+" 件"+(q?" · 🎤 待面試 "+q+" 人":"");};
+// 人事頁：自動補人狀態置頂，數值設定收進進階選項
+const _hrDeptHtml9b=hrDeptHtml;
+hrDeptHtml=function(){ensureAutoFill();const info=vacancyInfo();
+ let orig=_hrDeptHtml9b();
+ const start=orig.indexOf("<div class='card'><span class='small'>人事部負責");
+ const ends=["<div class='card'>🎤 待面試名單","<h3>🎤 面試進行中","<h3>🎤 候選人面試"]
+  .map(m=>orig.indexOf(m)).filter(i=>i>start);
+ if(start>=0&&ends.length){const end=Math.min(...ends);
+  orig=orig.slice(0,start)+
+   "<details><summary style='min-height:48px;font-size:16px;cursor:pointer'>⚙️ 進階設定（不用碰，人事部會自動補人）</summary>"+
+   orig.slice(start,end)+"</details>"+orig.slice(end);}
+ const summary="<div class='card' style='border-color:#58c472'>"+
+  "<b>🎤 人事部自動補人中</b>：目前 "+info.current+" 人 / 需求 "+info.desired+
+  " 人 / 缺額 <b class='"+(info.vacancies?"bad":"good")+"'>"+info.vacancies+"</b> 人"+
+  "<br><span class='small'>不用設置任何數值，人事部會依公司規模、部門需求、離職缺額主動找候選人送進面試名單，你只要面試決定錄用就好。同時待面試上限 "+
+  S.v8.settings.interviewCap+" 人，面試完再補。</span>"+
+  "<br><b>待面試："+info.queue+" 人</b>"+
+  (info.neededRoles.length?"<span class='small'> · 優先補："+
+   info.neededRoles.slice(0,3).map(k=>ROLES[k]||k).join("、")+"</span>":"")+
+  "<div class='row'><button class='btn gold' onclick='autoFillInterviews(true);renderPanel(true)'>立即找候選人</button>"+
+  "<button class='btn' onclick=\"setHrSetting('autoFill',"+(!S.v8.settings.autoFill)+
+  ");renderPanel(true)\">自動補人："+(S.v8.settings.autoFill?"開啟":"關閉")+"</button></div></div>";
+ const h3end=orig.indexOf("</h3>");
+ return h3end>=0?orig.slice(0,h3end+5)+summary+orig.slice(h3end+5)
+  :summary+orig;};
+const _newGame9b=newGame;
+newGame=function(n,i,c){_newGame9b(n,i,c);ensureAutoFill();
+ autoFillInterviews(false);renderAll();};
+const _load9b=loadSlot;
+loadSlot=function(n){const ok=_load9b(n);
+ if(ok){ensureAutoFill();autoFillInterviews(false);renderAll();}return ok;};
+Object.assign(window.__game,{ensureAutoFill,desiredHeadcount,neededRoles,
+ vacancyInfo,autoFillInterviews,autoRecruit,interviewHire,interviewReject,
+ updateBell,tickDay,newGame,loadSlot});
+if(S){ensureAutoFill();autoFillInterviews(false);renderAll();}
 
 </script>
 </body></html>
