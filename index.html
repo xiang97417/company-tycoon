@@ -1847,5 +1847,504 @@ Object.assign(window.__game,{newGame,foundSub,ensureOrg,sceneName,addDept,mergeD
  marketResponse,subMarketShare,migrateRoles,startingTeam,indRoleKeys});
 if(S){ensureOrg();renderAll();}
 
+
+// ===== v5：財務擬真（三大報表/成本結構/應收應付/稅務/指標/預算成本控制）=====
+const IND_FIN={
+ tech:{cogs:.18,ar:45,ap:30,inv:.05,label:"伺服器、授權與雲端成本"},
+ food:{cogs:.42,ar:7,ap:30,inv:.25,label:"食材成本"},
+ ecom:{cogs:.62,ar:14,ap:45,inv:.80,label:"進貨成本＋物流＋退貨損失"},
+ game:{cogs:.22,ar:30,ap:30,inv:.02,label:"平台抽成與伺服器"},
+ mfg:{cogs:.55,ar:60,ap:45,inv:.90,label:"原料＋產線耗損"},
+ finance:{cogs:.30,ar:20,ap:15,inv:0,label:"資金成本＋呆帳提列"},
+ estate:{cogs:.58,ar:90,ap:60,inv:1.60,label:"土地與營造成本"},
+ medical:{cogs:.45,ar:45,ap:40,inv:.40,label:"藥品與耗材"},
+ entertain:{cogs:.40,ar:40,ap:35,inv:.10,label:"製作與版權成本"},
+ logistics:{cogs:.60,ar:35,ap:30,inv:.15,label:"油料、車隊與倉儲"},
+ energy:{cogs:.50,ar:40,ap:40,inv:.30,label:"燃料與設備維護"},
+ auto:{cogs:.65,ar:50,ap:60,inv:1.10,label:"零件與組裝成本"}};
+function indFin(ind){return IND_FIN[ind||S.ind]||IND_FIN.tech;}
+function ensureV5(){if(!S)return;ensureOrg();
+ if(!S.v5)S.v5={ar:0,ap:0,inv:0,
+  fixed:Math.round(OFFICES[S.office].rent*10+S.branches.length*1500000+(S.subsidiaries?S.subsidiaries.length:0)*3000000),
+  accumDep:0,taxPayable:0,paidIn:Math.max(1000000,Math.round(Math.max(0,S.cash)*.6)),
+  fin:[],period:"month",taxMode:"normal",supplier:0,auto:0,lastQNet:null,lastTaxYear:0,audits:0};
+ const v=S.v5;v.fin=v.fin||[];v.period=v.period||"month";v.taxMode=v.taxMode||"normal";
+ ["ar","ap","inv","fixed","accumDep","taxPayable","paidIn","supplier","auto"].forEach(k=>{
+  if(!isFinite(v[k]))v[k]=0;});
+ v.fixed=clamp(v.fixed,0,1e12);v.ar=clamp(v.ar,0,1e12);v.ap=clamp(v.ap,0,1e12);
+ v.inv=clamp(v.inv,0,1e12);v.taxPayable=clamp(v.taxPayable,0,1e12);
+ return v;}
+function balanceSheet(){ensureV5();const v=S.v5;
+ const assets=S.cash+v.ar+v.inv+v.fixed;
+ const liab=v.ap+S.loan+v.taxPayable;
+ const equity=assets-liab;
+ return{cash:S.cash,ar:v.ar,inv:v.inv,fixed:v.fixed,assets,
+  ap:v.ap,loan:S.loan,taxPayable:v.taxPayable,liab,
+  paidIn:v.paidIn,retained:equity-v.paidIn,equity};}
+function finRatios(st){ensureV5();const bs=balanceSheet();
+ const rev=st?st.revenue:0,net=st?st.net:0;
+ const annNet=net*12;
+ return{gm:rev?st.gross/rev*100:0,nm:rev?net/rev*100:0,
+  roe:bs.equity>0?annNet/bs.equity*100:0,roa:bs.assets>0?annNet/bs.assets*100:0,
+  debtRatio:bs.assets>0?bs.liab/bs.assets*100:0,
+  current:(S.v5.ap+S.loan*.25+S.v5.taxPayable)>0?
+   (S.cash+S.v5.ar+S.v5.inv)/(S.v5.ap+S.loan*.25+S.v5.taxPayable):9.9,
+  pe:(S.listed&&annNet>0&&S.totalShares>0)?(S.sharePrice*S.totalShares)/annNet:0};}
+function productMargin(p){const F=indFin();const unit=INDUSTRIES[S.ind].basePrice*F.cogs*
+  (1-S.v5.supplier*.04);return p.price>0?(p.price-unit)/p.price*100:0;}
+function subMargin(s){const F=indFin(s.ind);return (1-F.cogs)*100-18;}
+const _settle5=settleMonth;
+settleMonth=function(){ensureV5();const v=S.v5;
+ const cash0=S.cash,loan0=S.loan,y=S.year,m=S.month;
+ const r=_settle5();if(!r)return r;
+ const F=indFin();
+ const subRev=(S.subsidiaries||[]).reduce((a,s)=>a+(s.lastRev||0),0);
+ const subProfit=(S.subsidiaries||[]).reduce((a,s)=>a+(s.lastProfit||0),0);
+ const prodRev=r.revenue,revenue=prodRev+subRev;
+ const cogsRate=clamp(F.cogs*(1-v.supplier*.04),.05,.92);
+ const prodCogs=Math.round(prodRev*cogsRate);
+ const subCogs=Math.round(subRev*.70);
+ const cogs=prodCogs+subCogs,gross=revenue-cogs;
+ const subOpex=Math.max(0,Math.round(subRev*.30)-subProfit);
+ const rd=Math.round(revenue*((S.ind==="tech"||S.ind==="game")?.035:.012))+
+  S.products.filter(p=>p.status==="dev").length*40000;
+ const depreciation=Math.round(v.fixed*.012);
+ const chairman=60000+stageIdx()*60000+S.employees.length*1000;
+ const taxConsult=v.taxMode==="save"?30000:0;
+ const admin=Math.round((20000+S.employees.length*3500+chairman+taxConsult)*(1-v.auto*.08));
+ const opex={salaries:r.salaries,rent:r.rent,marketing:r.marketing,rd,depreciation,
+  admin,subOpex};
+ const opexTotal=Object.values(opex).reduce((a,x)=>a+x,0);
+ const opInc=gross-opexTotal;
+ const interest=Math.round(loan0*.008);
+ const preTax=opInc-interest;
+ const taxFactor=v.taxMode==="save"?.85:v.taxMode==="risky"?.60:1;
+ const tax=Math.round(Math.max(0,preTax)*.20*taxFactor);
+ v.taxPayable+=tax;
+ const net=preTax-tax;
+ // 應收/存貨/應付（權責發生 vs 現金）
+ const targetAR=Math.round(revenue*F.ar/30);
+ const dAR=targetAR-v.ar;v.ar=targetAR;
+ const targetInv=Math.round(cogs*F.inv);
+ const dInv=targetInv-v.inv;v.inv=targetInv;
+ const purchases=Math.max(0,cogs+dInv);
+ const targetAP=Math.round(purchases*F.ap/30);
+ const dAP=targetAP-v.ap;v.ap=targetAP;
+ // 資本支出與折舊
+ const capex=Math.round(revenue*(["mfg","auto","energy","logistics","estate"].includes(S.ind)?.03:.008));
+ v.fixed=clamp(v.fixed-depreciation+capex,0,1e12);v.accumDep+=depreciation;
+ // 貸款本金月攤還（36 期，現金不足展延避免死亡螺旋）
+ let principal=0;
+ if(S.loan>0&&S.cash>0){principal=Math.min(S.loan,Math.round(S.loan/36),
+   Math.max(10000,Math.round(S.cash*.15)));
+  S.loan-=principal;}
+ // 年度報稅（12 月繳清應付稅款；激進節稅有查帳風險）
+ let taxPaid=0,auditPenalty=0;
+ if(m===12&&v.taxPayable>0){taxPaid=v.taxPayable;v.taxPayable=0;v.lastTaxYear=y;
+  log("🧾 年度報稅：繳納營所稅 "+fmt(taxPaid)+"（稅率20%"+(v.taxMode==="save"?"，顧問合法節稅":v.taxMode==="risky"?"，激進申報":"")+"）");
+  if(v.taxMode==="risky"&&Math.random()<.30){auditPenalty=Math.round(taxPaid*1.5);v.audits++;
+   log("🚨 國稅局查帳！激進節稅被抓，補稅加罰款 "+fmt(auditPenalty));}}
+ // 現金調整：把權責損益換算成現金（基底已扣舊 COGS 38% 與舊營運費）
+ const baseOps=Math.max(8000,20000+S.employees.length*3500);
+ const adj=-dAR-dInv+dAP-(prodCogs-Math.round(prodRev*.38))
+  -Math.max(0,rd+admin-chairman-baseOps)-principal-taxPaid-auditPenalty;
+ S.cash+=adj;
+ if(S.cash<0){const credit=Math.max(3000000,valuation()*.5);
+  if(S.loan<credit){const borrow=Math.min(credit-S.loan,-S.cash+300000);
+   S.loan+=borrow;S.cash+=borrow;
+   log("🏦 現金流警報："+(net>0?"帳面賺錢但應收未收回，":"現金見底，")+"緊急周轉貸款 "+fmt(borrow));}
+  else{S.over=true;log("💀 現金斷鏈（應收未收、貸款到期），公司破產…");showEnding(false);}}
+ const bs=balanceSheet();
+ const cfOp=net+depreciation-dAR-dInv+dAP;
+ const cfInv=-capex;
+ const cfFin=(S.loan-loan0);
+ const cashChange=S.cash-cash0;
+ const cfOther=cashChange-cfOp-cfInv-cfFin;
+ const st={y,m,revenue,prodRev,subRev,cogs,cogsRate,gross,opex,opexTotal,opInc,
+  interest,preTax,tax,net,ar:v.ar,ap:v.ap,inv:v.inv,dAR,dAP,dInv,
+  cfOp,cfInv,cfFin,cfOther,cashChange,taxPaid,principal,capex,depreciation,
+  bs:{assets:bs.assets,liab:bs.liab,equity:bs.equity}};
+ v.fin.push(st);if(v.fin.length>36)v.fin.shift();
+ r.revenue=revenue;r.profit=net;r.cash=S.cash;r.cogs=cogs;r.gross=gross;r.tax=tax;
+ S.totalProfit=clamp(S.totalProfit, -1e12,1e12);
+ // 季報公布影響股價（超/低預期）
+ if(m%3===0){const q=v.fin.slice(-3),qNet=q.reduce((a,x)=>a+x.net,0);
+  const qRev=q.reduce((a,x)=>a+x.revenue,0);
+  let surprise=0;
+  if(v.lastQNet!=null&&Math.abs(v.lastQNet)>10000)
+   surprise=clamp((qNet-v.lastQNet)/Math.abs(v.lastQNet),-1,1);
+  v.lastQNet=qNet;
+  log("📑 第"+y+"年Q"+Math.ceil(m/3)+"季報：營收 "+fmt(qRev)+"，淨利 "+fmt(qNet)+
+   "，毛利率 "+(qRev?(q.reduce((a,x)=>a+x.gross,0)/qRev*100).toFixed(1):0)+"%"+
+   (S.listed?(surprise>.15?"，超乎預期股價上漲":surprise<-.15?"，低於預期股價下跌":"，符合預期"):""));
+  if(S.listed){S.sharePrice=clamp(Math.round(S.sharePrice*(1+clamp(surprise*.08,-.10,.10))*10)/10,5,1200);
+   S.sentiment=clamp((S.sentiment||0)+surprise*.1,-.3,.3);syncEquity();}}
+ if(m===12){const yr=v.fin.filter(x=>x.y===y);
+  const yRev=yr.reduce((a,x)=>a+x.revenue,0),yNet=yr.reduce((a,x)=>a+x.net,0);
+  log("📕 第"+y+"年年報：營收 "+fmt(yRev)+"，稅後淨利 "+fmt(yNet)+
+   "，淨利率 "+(yRev?(yNet/yRev*100).toFixed(1):0)+"%，負債比 "+
+   finRatios(st).debtRatio.toFixed(1)+"%（股東大會將檢視年報）");}
+ saveAuto();renderAll();return r;};
+function finPeriod(p){ensureV5();S.v5.period=p;renderPanel();}
+function setTaxMode(mode){ensureV5();S.v5.taxMode=mode;
+ log("🧾 稅務策略："+(mode==="save"?"聘顧問合法節稅（稅額-15%，月費3萬）":
+  mode==="risky"?"激進節稅（稅額-40%，有查帳罰款風險）":"正常申報（營所稅20%）"));
+ saveAuto();renderPanel();}
+function cutSupplier(){ensureV5();const v=S.v5;
+ if(v.supplier>=3){log("⚠️ 供應商已壓到極限，再壓會斷貨");return false;}
+ v.supplier++;S.products.forEach(p=>{p.quality=clamp(p.quality-4,0,100);
+  p.reputation=clamp(p.reputation-3,0,100);});
+ log("✂️ 成本削減：換便宜供應商（第"+v.supplier+"級），"+indFin().label+"下降，品質口碑受損");
+ saveAuto();renderAll();return true;}
+function automate(){ensureV5();const v=S.v5;
+ if(v.auto>=3){log("⚠️ 自動化已達上限");return false;}
+ const cost=500000*(v.auto+1);
+ if(S.cash<cost){log("⚠️ 現金不足導入自動化（需"+fmt(cost)+"）");return false;}
+ S.cash-=cost;v.auto++;v.fixed+=cost;
+ S.employees.forEach(e=>e.morale=clamp(e.morale-5,0,100));
+ log("🤖 導入自動化（第"+v.auto+"級）：管理費用下降，折舊增加，員工擔心被取代");
+ saveAuto();renderAll();return true;}
+function layoffCut(){ensureV5();
+ if(S.employees.length<4){log("⚠️ 員工太少，不能再裁");return false;}
+ const n=Math.max(1,Math.round(S.employees.length*.1));
+ const sorted=S.employees.slice().sort((a,b)=>a.skill-b.skill).slice(0,n);
+ let severance=0;sorted.forEach(e=>{severance+=e.salary;
+  S.employees=S.employees.filter(x=>x.id!==e.id);});
+ S.cash-=severance;
+ S.employees.forEach(e=>{e.morale=clamp(e.morale-12,0,100);e.loyalty=clamp(e.loyalty-8,0,100);});
+ log("✂️ 成本削減：裁員 "+n+" 人，資遣費 "+fmt(severance)+"，留下的人士氣受挫");
+ saveAuto();renderAll();return true;}
+function aggFin(list){const sum=k=>list.reduce((a,x)=>a+(x[k]||0),0);
+ const opex={};["salaries","rent","marketing","rd","depreciation","admin","subOpex"]
+  .forEach(k=>opex[k]=list.reduce((a,x)=>a+(x.opex?x.opex[k]||0:0),0));
+ return{revenue:sum("revenue"),cogs:sum("cogs"),gross:sum("gross"),opex,
+  opexTotal:sum("opexTotal"),opInc:sum("opInc"),interest:sum("interest"),
+  preTax:sum("preTax"),tax:sum("tax"),net:sum("net"),
+  cfOp:sum("cfOp"),cfInv:sum("cfInv"),cfFin:sum("cfFin"),cfOther:sum("cfOther"),
+  cashChange:sum("cashChange")};}
+function drawFinChart(){const c=$("#finChart");if(!c||!S.v5)return;
+ const x=c.getContext("2d");x.clearRect(0,0,600,110);
+ const d=S.v5.fin.map(f=>f.net);
+ if(d.length<2){x.fillStyle="#a9bccd";x.font="14px sans-serif";
+  x.fillText("營運滿2個月後顯示月淨利趨勢",10,55);return;}
+ const mx=Math.max(...d,1),mn=Math.min(...d,0);
+ x.strokeStyle="#546b8c";x.beginPath();
+ const zy=100-(0-mn)/((mx-mn)||1)*90;x.moveTo(0,zy);x.lineTo(600,zy);x.stroke();
+ x.strokeStyle=d[d.length-1]>=0?"#6fe08a":"#ff8a8a";x.lineWidth=3;x.beginPath();
+ d.forEach((val,i)=>{const px=10+i*(580/(d.length-1)),
+  py=100-(val-mn)/((mx-mn)||1)*90;i?x.lineTo(px,py):x.moveTo(px,py);});x.stroke();}
+const _renderPanel5=renderPanel;
+renderPanel=function(){ensureV5();
+ if(panelTab!=="finance"||!S){_renderPanel5();return;}
+ const P=$("#panel");P.style.display="block";const v=S.v5,F=indFin();
+ const bs=balanceSheet();
+ const list=v.period==="quarter"?v.fin.slice(-3):v.period==="year"?v.fin.slice(-12):v.fin.slice(-1);
+ const st=list.length?aggFin(list):null;
+ const last=v.fin[v.fin.length-1];
+ const rt=finRatios(last);
+ const row=(k,val,cls)=>"<tr><td>"+k+"</td><td class='"+(cls||"")+"'><b>"+fmt(val)+"</b></td></tr>";
+ const pct=x=>(isFinite(x)?x.toFixed(1):"0")+"%";
+ let h="<h2>💰 財務報表（擬真會計）</h2>"+
+  "<div class='row'>"+[["month","月報"],["quarter","季報"],["year","年報"]].map(([k,n])=>
+   "<button class='btn "+(v.period===k?"gold":"")+"' onclick=\"finPeriod('"+k+"')\">"+n+"</button>").join("")+"</div>"+
+  "<div class='card'>💵 現金 <b class='gold' style='font-size:19px'>"+fmt(S.cash)+"</b>"+
+  " · 貸款 "+fmt(S.loan)+"（月息0.8%，本金分36期攤還（現金不足自動展延））"+
+  "<br><span class='small'>你的股權 "+equityPct().toFixed(1)+"% · 公司市值 "+fmt(valuation())+
+  " · "+INDUSTRIES[S.ind].name+"業成本："+F.label+"（成本率約"+Math.round(F.cogs*100)+"%）"+
+  " · 應收 "+F.ar+" 天 · 應付 "+F.ap+" 天</span></div>";
+ if(!st)h+="<p class='small'>尚無財報，營運滿一個月（月底結算）後產生損益表、資產負債表與現金流量表。</p>";
+ else{
+  h+="<h3>📑 損益表（"+(v.period==="month"?"本月":v.period==="quarter"?"近一季":"近一年")+"）</h3><table>"+
+   row("營業收入",st.revenue)+row("銷貨成本 COGS",-st.cogs)+
+   row("營業毛利（毛利率 "+pct(st.revenue?st.gross/st.revenue*100:0)+"）",st.gross,st.gross>=0?"good":"bad")+
+   row("薪資費用",-st.opex.salaries)+row("租金費用",-st.opex.rent)+
+   row("行銷費用",-st.opex.marketing)+row("研發費用",-st.opex.rd)+
+   row("折舊費用",-st.opex.depreciation)+row("管理費用（含董事長薪資）",-st.opex.admin)+
+   (st.opex.subOpex?row("子公司營業費用",-st.opex.subOpex):"")+
+   row("營業利益",st.opInc,st.opInc>=0?"good":"bad")+
+   row("利息費用",-st.interest)+row("稅前淨利",st.preTax)+
+   row("所得稅（營所稅20%）",-st.tax)+
+   row("稅後淨利（淨利率 "+pct(st.revenue?st.net/st.revenue*100:0)+"）",st.net,st.net>=0?"good":"bad")+"</table>"+
+   "<h3>⚖️ 資產負債表（最新）</h3><table>"+
+   row("現金",bs.cash)+row("應收帳款",bs.ar)+row("存貨",bs.inv)+
+   row("固定資產（淨額，累計折舊 "+fmt(v.accumDep)+"）",bs.fixed)+
+   row("資產總計",bs.assets,"gold")+
+   row("應付帳款",bs.ap)+row("銀行貸款",bs.loan)+row("應付所得稅",bs.taxPayable)+
+   row("負債總計",bs.liab)+row("股本（實收資本）",bs.paidIn)+
+   row("保留盈餘",bs.retained,bs.retained>=0?"good":"bad")+
+   row("股東權益總計",bs.equity)+row("負債＋權益",bs.liab+bs.equity,"gold")+"</table>"+
+   "<p class='small'>資產 "+fmt(bs.assets)+" ＝ 負債 "+fmt(bs.liab)+" ＋ 權益 "+fmt(bs.equity)+
+   "（恆等式成立）</p>"+
+   "<h3>💧 現金流量表</h3><table>"+
+   row("營業活動現金流",st.cfOp,st.cfOp>=0?"good":"bad")+
+   row("投資活動現金流（資本支出）",st.cfInv)+
+   row("融資活動現金流（貸款增減）",st.cfFin)+
+   row("其他（事件/訂單/擴張等）",st.cfOther)+
+   row("現金淨變動",st.cashChange,st.cashChange>=0?"good":"bad")+"</table>"+
+   "<p class='small'>賺錢不等於有現金：應收帳款 "+fmt(bs.ar)+" 還沒收回、存貨 "+fmt(bs.inv)+
+   " 壓著資金，應付帳款 "+fmt(bs.ap)+" 還沒付。現金斷鏈會被迫緊急貸款甚至破產。</p>"+
+   "<h3>📐 財務指標</h3><div class='card'>毛利率 <b>"+pct(rt.gm)+"</b> · 淨利率 <b>"+pct(rt.nm)+
+   "</b><br>ROE <b>"+pct(rt.roe)+"</b> · ROA <b>"+pct(rt.roa)+"</b>"+
+   "<br>負債比 <b class='"+(rt.debtRatio>70?"bad":rt.debtRatio>50?"":"good")+"'>"+pct(rt.debtRatio)+
+   "</b> · 流動比 <b class='"+(rt.current<1?"bad":"good")+"'>"+rt.current.toFixed(2)+"</b>"+
+   (S.listed?"<br>本益比 <b>"+(rt.pe?rt.pe.toFixed(1):"—")+"</b>（股價 "+S.sharePrice.toFixed(1)+" 元）":"")+"</div>"+
+   "<canvas class='chart' id='finChart' width='600' height='110'></canvas>"+
+   "<p class='small'>月稅後淨利趨勢。季報公布會影響股價：超乎預期漲、低於預期跌。</p>";}
+ // 產品/子公司毛利率
+ const prods=S.products.filter(p=>p.status==="selling");
+ h+="<h3>📦 產品毛利率</h3>"+(prods.length?prods.map(p=>{const gm=productMargin(p);
+   return "<div class='card'><b>"+p.name+"</b> 售價 "+fmt(p.price)+
+    " · 上月營收 "+fmt(p.revenue)+" · 毛利率 <b class='"+(gm<0?"bad":gm<20?"":"good")+"'>"+
+    gm.toFixed(1)+"%</b>"+(gm<0?" <span class='bad'>⚠️ 虧損產品，漲價或停產</span>":"")+"</div>";}).join("")
+  :"<p class='small'>尚無上市產品</p>")+
+  ((S.subsidiaries||[]).length?"<h3>🏢 子公司毛利率</h3>"+S.subsidiaries.map(s=>{
+   const gm=subMargin(s);return "<div class='card'><b>"+s.name+"</b> "+INDUSTRIES[s.ind].name+
+    "業 · 上月營收 "+fmt(s.lastRev||0)+" · 淨利 "+fmt(s.lastProfit||0)+
+    " · 毛利率 <b class='"+(gm<0?"bad":"good")+"'>"+gm.toFixed(1)+"%</b></div>";}).join(""):"");
+ // 部門預算執行率
+ const org=S.v4.org;
+ if(org&&org.depts.length){h+="<h3>🎯 部門預算執行率</h3>"+org.depts.map(d=>{
+   const actual=S.employees.filter(e=>e.role===d.role)
+    .reduce((a,e)=>a+e.salary,0);
+   const rate=d.budget>0?actual/d.budget*100:0;
+   return "<div class='card'><b>"+d.name+"</b> 預算 "+fmt(d.budget)+
+    " · 實際薪資 "+fmt(actual)+" · 執行率 <b class='"+(rate>120?"bad":rate>90?"":"good")+"'>"+
+    (d.budget>0?rate.toFixed(0)+"%":"未編預算")+"</b></div>";}).join("");}
+ h+="<h3>✂️ 成本控制專案</h3><div class='row'>"+
+  "<button class='btn' onclick='cutSupplier()'>換便宜供應商（"+v.supplier+"/3）</button>"+
+  "<button class='btn' onclick='automate()'>導入自動化（"+v.auto+"/3）</button>"+
+  "<button class='btn red' onclick='layoffCut()'>裁員10%降成本</button></div>"+
+  "<h3>🧾 稅務策略</h3><div class='row'>"+
+  [["normal","正常申報20%"],["save","顧問節稅-15%"],["risky","激進節稅-40%⚠️"]].map(([k,n])=>
+   "<button class='btn "+(v.taxMode===k?"gold":"")+"' onclick=\"setTaxMode('"+k+"')\">"+n+"</button>").join("")+"</div>"+
+  "<p class='small'>每年12月報稅繳清應付所得稅。激進節稅有被國稅局查帳補稅罰款的風險"+(v.audits?"（已被查 "+v.audits+" 次）":"")+"。</p>"+
+  "<h3>🏦 融資</h3><div class='row'>"+
+  "<button class='btn' onclick='takeLoan(500000)'>貸款50萬</button>"+
+  "<button class='btn' onclick='takeLoan(2000000)'>貸款200萬</button>"+
+  "<button class='btn' onclick='repayLoan()'>提前還款</button>"+
+  "<button class='btn gold' onclick='financing()'>投資人融資（稀釋13%股權）</button></div>";
+ P.innerHTML=h;
+ const pc=document.createElement("button");pc.id="panelClose";pc.textContent="✕";
+ pc.onclick=()=>{panelTab=null;renderBottom();renderPanel();};P.prepend(pc);
+ drawFinChart();};
+// 股東大會看年報
+const _shMeeting5=shareholderMeeting;
+shareholderMeeting=function(){const ok=_shMeeting5();ensureV5();
+ const box=$("#eventBox");
+ if(ok&&box&&S.v5.fin.length){const yr=S.v5.fin.filter(x=>x.y===S.year-1);
+  const list=yr.length?yr:S.v5.fin.slice(-12);const a=aggFin(list);const bs=balanceSheet();
+  const d=document.createElement("div");d.className="card";
+  d.innerHTML="<b>📕 年報摘要</b><br>營收 "+fmt(a.revenue)+" · 稅後淨利 "+
+   "<b class='"+(a.net>=0?"good":"bad")+"'>"+fmt(a.net)+"</b> · 毛利率 "+
+   (a.revenue?(a.gross/a.revenue*100).toFixed(1):0)+"%<br>資產 "+fmt(bs.assets)+
+   " · 負債 "+fmt(bs.liab)+" · 權益 "+fmt(bs.equity)+" · 負債比 "+
+   finRatios(S.v5.fin[S.v5.fin.length-1]).debtRatio.toFixed(1)+"%";
+  const firstBtn=box.querySelector("button");
+  if(firstBtn)box.insertBefore(d,firstBtn);else box.appendChild(d);}
+ return ok;};
+const _newGame5=newGame;newGame=function(n,i,c){_newGame5(n,i,c);S.v5=null;ensureV5();
+ S.v5.paidIn=Math.max(0,c);renderAll();};
+const _load5=loadSlot;loadSlot=function(n){const ok=_load5(n);
+ if(ok){ensureV5();renderAll();}return ok;};
+Object.assign(window.__game,{ensureV5,balanceSheet,finRatios,aggFin,productMargin,
+ finPeriod,setTaxMode,cutSupplier,automate,layoffCut,indFin});
+if(S){ensureV5();renderAll();}
+
+
+// ===== v5b：對手公司動作（影響經營與股價）=====
+function ensureRival5(){ensureV5();const v=S.v5;
+ S.rivals.forEach(r=>{r.ind=S.ind;
+  if(!r.fin)r.fin={rev:Math.round(r.power*ri(80,300)*10000),profit:0,
+   mcap:Math.round(r.power*ri(2000,9000)*10000),health:ri(55,90),listed:Math.random()<.75};
+  if(r.fin.health==null)r.fin.health=70;});
+ if(v.rivalEvent===undefined)v.rivalEvent=null;
+ return v;}
+function rivalPriceImpact(pct,why){if(!S.listed)return;
+ S.sharePrice=clamp(Math.round(S.sharePrice*(1+clamp(pct,-.10,.10))*10)/10,5,1200);
+ S.sentiment=clamp((S.sentiment||0)+pct*1.2,-.3,.3);syncEquity();
+ if(why)log("📈 股價反應："+why+"（股價 "+S.sharePrice.toFixed(1)+" 元）");}
+const RIVAL_ACTS=[
+ {k:"earnings_beat",w:14,run(r){const up=rnd(.12,.4);r.fin.profit=Math.round(r.fin.rev*rnd(.08,.2));
+   r.fin.mcap=Math.round(r.fin.mcap*(1+up));r.power=clamp(r.power*1.06,.3,3);r.fin.health=clamp(r.fin.health+8,0,100);
+   return{t:"📑 "+r.name+" 財報超乎預期",d:r.name+" 公布季報，淨利大增，法人追捧。你的市佔與股價承壓。",
+    fx(){S.heat=clamp(S.heat-.04,0,1.8);rivalPriceImpact(-.03,"對手財報亮眼，資金轉向對手");},
+    opts:[["加碼行銷反擊（20萬）",()=>{S.cash-=200000;S.heat=clamp(S.heat+.07,0,1.8);return "行銷反擊，守住聲量";}],
+     ["公布自家利多消息",()=>{rivalPriceImpact(.025,"公司釋出展望，穩住股價");return "投資人信心回穩";}],
+     ["不理會，專注本業",()=>{return "股價小跌，市佔略失";}]]};}},
+ {k:"earnings_miss",w:12,run(r){r.fin.profit=-Math.round(r.fin.rev*rnd(.03,.15));
+   r.fin.mcap=Math.round(r.fin.mcap*rnd(.7,.88));r.power=clamp(r.power*.92,.3,3);r.fin.health=clamp(r.fin.health-14,0,100);
+   return{t:"💣 "+r.name+" 財報暴雷",d:r.name+" 虧損擴大、股價重挫，客戶開始動搖，是你搶市佔的好機會。",
+    fx(){S.heat=clamp(S.heat+.05,0,1.8);rivalPriceImpact(.04,"對手暴雷，資金轉進你的公司");},
+    opts:[["趁勢搶客戶（行銷15萬）",()=>{S.cash-=150000;S.heat=clamp(S.heat+.09,0,1.8);r.power=clamp(r.power*.94,.3,3);return "搶下對手客戶，市佔上升";}],
+     ["趁低收購其股票/資產",()=>{const cost=Math.round(r.fin.mcap*.06);
+       if(S.cash<cost)return "現金不足（需"+fmt(cost)+"），錯失機會";
+       S.cash-=cost;r.power=clamp(r.power*.9,.3,3);
+       S.subsidiaries.push({name:r.name+"資產包",city:pick(WORLD_CITIES)[0],ind:S.ind,
+        gm:pick(NAMES),baseRev:Math.round(r.fin.rev*.15),lastRev:0,lastProfit:0,level:2});
+       return "低價吃下對手資產，成立子公司";}],
+     ["按兵不動",()=>{return "看對手自亂陣腳";}]]};}},
+ {k:"new_product",w:14,run(r){r.quality=clamp(r.quality+ri(4,10),0,100);r.power=clamp(r.power*1.07,.3,3);
+   return{t:"🆕 "+r.name+" 推新產品",d:r.name+" 發表新產品，規格打你的主力產品，客戶被吸引過去。",
+    fx(){S.heat=clamp(S.heat-.05,0,1.8);rivalPriceImpact(-.025,"對手新品威脅你的營收");},
+    opts:[["加速自家產品改版（20萬）",()=>{S.cash-=200000;
+       S.products.forEach(p=>{p.quality=clamp(p.quality+7,0,100);p.features=clamp(p.features+6,0,100);});
+       return "產品升級，正面迎戰";}],
+     ["降價守市佔",()=>{S.products.forEach(p=>p.price=Math.max(10,Math.round(p.price*.94)));
+       S.heat=clamp(S.heat+.05,0,1.8);return "降價6%守住客戶，毛利受壓";}],
+     ["強調品質不跟進",()=>{S.products.forEach(p=>p.reputation=clamp(p.reputation+3,0,100));
+       return "流失價格客，口碑穩住";}]]};}},
+ {k:"price_war",w:13,run(r){r.price*=rnd(.88,.94);r.power=clamp(r.power*1.05,.3,3);
+   return{t:"⚔️ "+r.name+" 發動降價戰",d:r.name+" 全面降價搶市，你的訂單明顯減少。",
+    fx(){S.heat=clamp(S.heat-.06,0,1.8);rivalPriceImpact(-.03,"價格戰壓縮你的毛利率");},
+    opts:[["跟進降價5%迎戰",()=>{S.products.forEach(p=>p.price=Math.max(10,Math.round(p.price*.95)));
+       S.heat=clamp(S.heat+.06,0,1.8);return "跟進降價，市佔守住但毛利下降";}],
+     ["打品質牌不降價",()=>{S.products.forEach(p=>p.reputation=clamp(p.reputation+4,0,100));
+       return "高端客戶留下，量略減";}],
+     ["加碼廣告（25萬）",()=>{S.cash-=250000;S.heat=clamp(S.heat+.09,0,1.8);return "聲量壓過對手";}]]};}},
+ {k:"poach_mgr",w:10,run(r){const mgrs=S.employees.filter(e=>e.manager);
+   const target=mgrs.length?pick(mgrs):pick(S.employees);
+   return{t:"🕵️ "+r.name+" 挖角你的主管",d:r.name+" 開出高薪挖角 "+(target?target.name+"（"+ROLES[target.role]+"）":"你的員工")+"，他正在猶豫。",
+    fx(){rivalPriceImpact(-.015,"核心主管可能出走，市場擔憂");},
+    opts:[["加薪升職挽留",()=>{if(target){target.salary=Math.round(target.salary*1.2);
+        target.loyalty=clamp(target.loyalty+18,0,100);target.morale=clamp(target.morale+12,0,100);}
+       return (target?target.name:"員工")+" 留下，忠誠大升";}],
+     ["反挖角對手主管（30萬）",()=>{S.cash-=300000;const c=newCandidate();
+       c.skill=ri(80,96);c.manager=true;c.salary=Math.round(c.salary*1.4);
+       if(S.employees.length<OFFICES[S.office].cap+S.branches.length*15)S.employees.push(c);
+       r.power=clamp(r.power*.93,.3,3);
+       return "反挖成功！"+c.name+" 從 "+r.name+" 跳槽過來";}],
+     ["不挽留",()=>{if(target&&Math.random()<.7){
+        S.employees=S.employees.filter(x=>x.id!==target.id);
+        r.power=clamp(r.power*1.05,.3,3);return target.name+" 被挖走了，團隊士氣受挫";}
+       return "他決定留下來";}]]};}},
+ {k:"acquire_small",w:9,run(r){r.power=clamp(r.power*1.1,.3,3);r.fin.rev=Math.round(r.fin.rev*1.15);
+   r.fin.mcap=Math.round(r.fin.mcap*1.12);
+   return{t:"🤝 "+r.name+" 併購小公司",d:r.name+" 併購同業小公司，版圖擴大，通路與客戶都被它吃下。",
+    fx(){S.heat=clamp(S.heat-.04,0,1.8);rivalPriceImpact(-.02,"對手併購壯大，競爭加劇");},
+    opts:[["搶先併購其他目標",()=>{if(S.cash<2000000)return "現金不足併購";
+       S.cash-=2000000;S.acquired++;S.heat=clamp(S.heat+.06,0,1.8);
+       return "你也併購一家，版圖不輸人";}],
+     ["挖對手整合期客戶（10萬）",()=>{S.cash-=100000;S.heat=clamp(S.heat+.06,0,1.8);
+       return "趁對手整合混亂搶客戶";}],
+     ["觀察再說",()=>{return "對手市佔上升";}]]};}},
+ {k:"scandal",w:10,run(r){const kind={food:"食安事件",tech:"資安外洩",finance:"違規放貸醜聞",
+    medical:"醫療糾紛",game:"遊戲外掛醜聞"}[S.ind]||"產品醜聞";
+   r.fin.mcap=Math.round(r.fin.mcap*rnd(.75,.9));r.power=clamp(r.power*.9,.3,3);
+   r.fin.health=clamp(r.fin.health-12,0,100);
+   return{t:"🚨 "+r.name+" 爆發"+kind,d:r.name+" 爆出"+kind+"，股價重挫、客戶出走，新聞天天報。",
+    fx(){S.heat=clamp(S.heat+.06,0,1.8);rivalPriceImpact(.035,"對手醜聞，客戶與資金轉向你");},
+    opts:[["公關反擊：強調自家品質（10萬）",()=>{S.cash-=100000;
+       S.products.forEach(p=>p.reputation=clamp(p.reputation+8,0,100));
+       S.heat=clamp(S.heat+.06,0,1.8);return "口碑與市佔雙升";}],
+     ["趁低收購其股票",()=>{const cost=Math.round(r.fin.mcap*.05);
+       if(S.v4.personalCash<cost)return "個人現金不足（需"+fmt(cost)+"）";
+       S.v4.personalCash-=cost;S.v4.stats.stockProfit+=Math.round(cost*.3);
+       return "低接對手股票，帳面獲利";}],
+     ["低調不落井下石",()=>{S.products.forEach(p=>p.reputation=clamp(p.reputation+2,0,100));
+       return "形象加分";}]]};}},
+ {k:"expand",w:10,run(r){r.power=clamp(r.power*1.08,.3,3);r.fin.rev=Math.round(r.fin.rev*1.1);
+   return{t:"🏭 "+r.name+" 擴廠開分店",d:r.name+" 大舉擴廠/開分店，據點開到你家門口搶客。",
+    fx(){S.heat=clamp(S.heat-.04,0,1.8);rivalPriceImpact(-.02,"對手擴張，市佔壓力上升");},
+    opts:[["跟進開據點（150萬）",()=>{if(S.cash<1500000)return "現金不足開據點";
+       S.cash-=1500000;const city=CITIES.find(c=>!S.branches.includes(c));
+       if(city)S.branches.push(city);S.heat=clamp(S.heat+.05,0,1.8);
+       return "新據點開幕，正面對抗";}],
+     ["深耕現有客戶",()=>{S.products.forEach(p=>p.reputation=clamp(p.reputation+5,0,100));
+       return "老客戶黏著度上升";}],
+     ["降價守地盤",()=>{S.products.forEach(p=>p.price=Math.max(10,Math.round(p.price*.96)));
+       S.heat=clamp(S.heat+.04,0,1.8);return "價格守住地盤";}]]};}},
+ {k:"ads",w:8,run(r){r.marketing*=rnd(1.2,1.5);r.power=clamp(r.power*1.04,.3,3);
+   return{t:"📣 "+r.name+" 砸錢打廣告",d:r.name+" 請明星代言、全通路廣告，你的聲量被蓋過。",
+    fx(){S.heat=clamp(S.heat-.04,0,1.8);},
+    opts:[["跟進廣告戰（25萬）",()=>{S.cash-=250000;S.heat=clamp(S.heat+.1,0,1.8);return "聲量反超";}],
+     ["社群口碑行銷（8萬）",()=>{S.cash-=80000;S.heat=clamp(S.heat+.05,0,1.8);
+       S.products.forEach(p=>p.reputation=clamp(p.reputation+4,0,100));return "小錢大效果";}],
+     ["不跟，省行銷費",()=>{return "聲量略降，毛利保住";}]]};}},
+ {k:"lawsuit",w:7,run(r){return{t:"⚖️ "+r.name+" 專利訴訟告你",d:r.name+" 主張你侵犯專利，要求賠償並下架產品，律師等你指示。",
+    fx(){rivalPriceImpact(-.03,"訴訟消息讓投資人擔憂");},
+    opts:[["聘律師應訴（25萬）",()=>{S.cash-=250000;
+       if(Math.random()<.65){rivalPriceImpact(.03,"勝訴消息，股價反彈");return "勝訴！對手還要賠你名譽損失";}
+       S.cash-=400000;return "敗訴，賠償40萬並改版產品";}],
+     ["和解賠償（35萬）",()=>{S.cash-=350000;return "和解落幕，專心經營";}],
+     ["反訴對手侵權",()=>{S.cash-=150000;
+       if(Math.random()<.5){r.fin.mcap=Math.round(r.fin.mcap*.92);
+        return "反訴成功，對手股價下跌";}
+       return "反訴失敗，訴訟費白花";}]]};}}];
+function showRivalEvent(){ensureRival5();const ev=S.v5.rivalEvent;if(!ev)return false;
+ if($("#eventModal").style.display==="flex")return false;
+ paused=true;renderBottom();
+ $("#eventBox").innerHTML="<h2 style='color:#ffd76a;margin-top:0;font-size:22px'>"+ev.t+"</h2>"+
+  "<p style='font-size:16px;line-height:1.6'>"+ev.d+"</p>"+
+  "<p class='small'>對手動向已影響你的市佔"+(S.listed?"與股價":"")+"，你要怎麼應對？</p>"+
+  ev.opts.map((o,i)=>"<button class='btn' style='font-size:16px' data-rv='"+i+"'>"+o[0]+"</button>").join("");
+ $("#eventModal").style.display="flex";
+ $("#eventBox").querySelectorAll("[data-rv]").forEach(b=>b.onclick=()=>resolveRival(+b.dataset.rv));
+ return true;}
+function resolveRival(i){ensureRival5();const ev=S.v5.rivalEvent;if(!ev)return false;
+ const msg=ev.opts[i][1]();log("🛡️ 對手應對「"+ev.t+"」→ "+msg);
+ S.v5.rivalEvent=null;$("#eventModal").style.display="none";
+ paused=false;updateShare();saveAuto();renderAll();return true;}
+function rivalMonthly(){ensureRival5();const v=S.v5;
+ // 對手財務演化
+ S.rivals.forEach(r=>{const cyc=S.indCycle[S.ind]||1;
+  r.fin.rev=Math.max(100000,Math.round(r.fin.rev*cyc*rnd(.92,1.12)));
+  r.fin.profit=Math.round(r.fin.rev*rnd(-.05,.18)*(r.fin.health/70));
+  r.fin.mcap=Math.max(1000000,Math.round(r.fin.mcap*(1+clamp(r.fin.profit/Math.max(1,r.fin.rev),-.3,.3)*.3+rnd(-.03,.03))));
+  r.fin.health=clamp(r.fin.health+(r.fin.profit>0?2:-6),0,100);});
+ // 太弱倒閉/被收購
+ const dead=S.rivals.find(r=>r.fin.health<=8);
+ if(dead){log("💀 對手 "+dead.name+" 經營不善倒閉，客戶流向市場，你的市佔上升");
+  S.heat=clamp(S.heat+.08,0,1.8);rivalPriceImpact(.04,"對手倒閉，市場份額釋出");
+  const names=["宏遠集團","星辰科技","大同商行","藍海控股","迅捷實業","永豐實業","天成控股"];
+  dead.name=pick(names.filter(n=>!S.rivals.some(x=>x.name===n)))||"新進對手";
+  dead.power=rnd(.5,.9);dead.fin={rev:ri(50,150)*10000,profit:0,
+   mcap:ri(1000,4000)*10000,health:ri(55,80),listed:Math.random()<.7};
+  log("🆕 新對手 "+dead.name+" 進入市場");}
+ // 太強來收購你
+ const giant=S.rivals.find(r=>r.fin.mcap>valuation()*3&&r.fin.health>75);
+ if(giant&&!v.rivalEvent&&Math.random()<.25){
+  const ev={t:"🦈 "+giant.name+" 想收購你的公司",
+   d:giant.name+" 市值是你三倍以上，開出溢價收購你的公司。董事會等你決定。",
+   opts:[["拒絕，發動毒丸計畫（回購股票）",()=>{const cost=Math.round(valuation()*.08);
+      if(S.cash<cost)return "現金不足回購，股東動搖，支持度下降";
+      S.cash-=cost;if(S.listed)S.myShares=Math.round(S.myShares*1.15);
+      syncEquity();S.shSupport=clamp((S.shSupport||70)+8,0,100);
+      return "毒丸計畫成功，對手知難而退，你的控制權更穩";}],
+    ["談判抬價再拒絕",()=>{rivalPriceImpact(.06,"收購傳聞推升股價");
+      return "股價被收購傳聞推高，你順勢拒絕";}],
+    ["接受收購，套現離場",()=>{S.cash+=Math.round(valuation()*1.4);
+      log("💰 你以溢價賣掉公司，個人財富暴增（可重新創業或繼續經營子公司）");
+      return "套現入袋，成為傳奇創辦人";}]]};
+  v.rivalEvent=ev;log("📰 "+ev.t);showRivalEvent();return;}
+ // 定期動作（每月 1 件大事）
+ if(v.rivalEvent||!S.employees.length)return;
+ const totalW=RIVAL_ACTS.reduce((a,x)=>a+x.w,0);
+ let roll=Math.random()*totalW,act=RIVAL_ACTS[0];
+ for(const a of RIVAL_ACTS){roll-=a.w;if(roll<=0){act=a;break;}}
+ const r=pick(S.rivals);const ev=act.run(r);
+ ev.fx();v.rivalEvent=ev;
+ log("📰 對手動向："+ev.t+"（市佔"+(S.myShare||0).toFixed(1)+"%）");
+ updateShare();showRivalEvent();}
+const _settle5b=settleMonth;
+settleMonth=function(){const r=_settle5b();if(r&&!S.over)rivalMonthly();return r;};
+// 市場頁加對手財務卡
+const _renderPanel5b=renderPanel;
+renderPanel=function(){_renderPanel5b();ensureRival5();
+ if(panelTab==="market"&&S){const P=$("#panel");
+  const d=document.createElement("div");d.className="card";
+  d.innerHTML="<b>🏢 對手公司財務狀態</b>"+S.rivals.map(r=>
+   "<div style='margin-top:6px'><b>"+r.name+"</b> "+(r.fin.listed?"上市":"未上市")+
+   " · 市佔 "+r.share.toFixed(1)+"%<br><span class='small'>月營收 "+fmt(r.fin.rev)+
+   " · 淨利 <b class='"+(r.fin.profit>=0?"good":"bad")+"'>"+fmt(r.fin.profit)+"</b>"+
+   " · 市值 "+fmt(r.fin.mcap)+" · 健康度 "+Math.round(r.fin.health)+
+   (r.fin.health<30?" <span class='bad'>⚠️ 瀕臨倒閉，可趁機搶市佔/收購</span>":"")+
+   (r.fin.mcap>valuation()*3?" <span class='bad'>⚠️ 巨頭，可能來收購你</span>":"")+
+   "</span></div>").join("")+
+   (S.v5.rivalEvent?"<div class='row'><button class='btn gold' onclick='showRivalEvent()'>📰 處理對手事件："+
+    S.v5.rivalEvent.t+"</button></div>":"");
+  P.appendChild(d);}};
+Object.assign(window.__game,{ensureRival5,rivalMonthly,resolveRival,showRivalEvent,RIVAL_ACTS,settleMonth,newGame,loadSlot,renderPanel,tickDay});
+if(S){ensureRival5();renderAll();}
+
 </script>
 </body></html>
