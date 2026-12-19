@@ -2995,7 +2995,7 @@ function acceptTakeover(){ensureV7();const offer=S.v7.offer;if(!offer)return fal
  saveAuto();showSecondLife(proceeds,offer.buyer);return true;}
 function negotiateTakeover(){ensureV7();const offer=S.v7.offer;if(!offer)return false;
  offer.round++;
- if(offer.round>3||Math.random()<.3){
+ if(offer.round>3||(offer.round>=3&&Math.random()<.3)){
   log("🤝 "+offer.buyer+" 談判破裂，撤回收購出價");
   S.v7.offer=null;saveAuto();renderAll();return false;}
  offer.premium=Math.round((offer.premium+rnd(.08,.18))*100)/100;
