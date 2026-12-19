@@ -181,7 +181,7 @@ function settleMonth(){if(!S||S.over)return null;const I=INDUSTRIES[S.ind];
  quit.forEach(e=>{S.employees.splice(S.employees.indexOf(e),1);log("😞 "+e.name+" 離職了（士氣太低）");});
  S.candidates=Array.from({length:6},newCandidate);
  rivalAct();S.heat=clamp(S.heat+rnd(-.09,.09),.55,1.55);
- if(S.listed){S.sharePrice=Math.max(5,S.sharePrice*(1+clamp(profit/Math.max(1,revenue),-.3,.3)*.5+rnd(-.06,.06)));}
+ if(S.listed){S.sharePrice=Math.max(5,S.sharePrice*(1+clamp(clamp(profit/Math.max(1,revenue),-.3,.3)*.25+rnd(-.02,.02),-.10,.10)));}
  checkMilestones();
  log("📊 "+S.year+"年"+S.month+"月結算：營收"+fmt(revenue)+"，淨利"+(profit>=0?"+":"")+fmt(profit));
  S.month++;if(S.month>12){S.month=1;S.year++;}
@@ -490,7 +490,7 @@ function openCity(name){ensureV2();const c=WORLD_CITIES.find(x=>x[0]===name);if(
 function stockDaily(){if(!S.listed)return;const rep=S.reports[S.reports.length-1];
  const earn=rep?clamp(rep.profit/Math.max(1,rep.revenue),-.4,.4):0;
  S.sentiment=clamp(S.sentiment+rnd(-.04,.04),-.3,.3);
- const chg=earn*.12+S.sentiment*.05+rnd(-.035,.035);
+ const chg=clamp(earn*.1+S.sentiment*.04+(rnd(-1,1)+rnd(-1,1))/2*.018,-.10,.10);
  S.sharePrice=Math.max(3,S.sharePrice*(1+chg));
  S.stockHist.push(+S.sharePrice.toFixed(2));if(S.stockHist.length>90)S.stockHist.shift();
  if(S.myShares/S.totalShares<.25&&Math.random()<.01)
@@ -819,10 +819,16 @@ const TASKS=[
 let selStock=null;
 function genMarket(){const out=[];let i=0;
  Object.keys(STOCK_NAMES).forEach(ind=>{STOCK_NAMES[ind].forEach(nm=>{
-  const price=Math.round(rnd(18,620)*10)/10;
-  out.push({id:"st"+(i++),name:nm,ind,price,prev:price,change:0,
-   sharesOut:ri(2,30)*100000,divYield:Math.round(rnd(0,6)*10)/10,
-   vol:rnd(.012,.045),quality:ri(35,95),volume:ri(100,9000),hist:[price]});});});
+  const tier=Math.random();let price,sharesOut,vol,quality;
+  if(tier<.14){price=Math.round(rnd(450,1100)*10)/10;sharesOut=ri(80,200)*100000;vol=rnd(.006,.012);quality=ri(75,96);}
+  else if(tier<.4){price=Math.round(rnd(150,450)*10)/10;sharesOut=ri(30,80)*100000;vol=rnd(.01,.02);quality=ri(55,85);}
+  else{price=Math.round(rnd(15,180)*10)/10;sharesOut=ri(5,30)*100000;vol=rnd(.018,.035);quality=ri(35,75);}
+  const growth=quality>80&&Math.random()<.4;
+  out.push({id:"st"+(i++),name:nm,ind,price,prev:price,change:0,sharesOut,
+   divYield:growth?Math.round(rnd(0,1.8)*10)/10:Math.round(rnd(2,6)*10)/10,
+   pe:Math.round(clamp(28-quality*.18+rnd(-3,6),8,45)*10)/10,
+   vol,quality,trend:rnd(-.003,.003),
+   volume:Math.max(50,Math.round(sharesOut/1000*rnd(.004,.03))),hist:[price]});});});
  return out;}
 function ensureV4(){if(!S)return;ensureV2();
  if(!S.v4)S.v4={personalCash:Math.max(100000,Math.round((S.cash||0)*.1)),portfolio:{},luxuries:[],
@@ -831,6 +837,16 @@ function ensureV4(){if(!S)return;ensureV2();
  const v=S.v4;v.portfolio=v.portfolio||{};v.luxuries=v.luxuries||[];v.orders=v.orders||[];
  v.projects=v.projects||[];v.decisions=v.decisions||[];v.stats=v.stats||{stockProfit:0,ordersDone:0,ordersFailed:0,divIncome:0};
  if(!v.market||v.market.length<24)v.market=genMarket();
+ v.market.forEach(st=>{ // 舊存檔股價正規化（股票分割/合併，不影響持股價值）
+  if(st.price>1200){const f=Math.ceil(st.price/600);st.price=Math.round(st.price/f*10)/10;
+   st.sharesOut*=f;const hd=v.portfolio[st.id];if(hd){hd.shares*=f;hd.avgCost/=f;}
+   st.hist=st.hist.map(x=>Math.round(x/f*10)/10);}
+  if(st.price<5){st.price=Math.round(st.price*4*10)/10;st.sharesOut=Math.max(100000,Math.round(st.sharesOut/4));
+   const hd=v.portfolio[st.id];if(hd){hd.shares=Math.max(1,Math.round(hd.shares/4));hd.avgCost*=4;}}
+  st.divYield=clamp(st.divYield||3,0,6.5);
+  if(!st.pe)st.pe=Math.round(clamp(28-(st.quality||60)*.18,8,45)*10)/10;
+  if(st.trend==null)st.trend=rnd(-.003,.003);
+  st.vol=clamp(st.vol||.02,.006,.035);});
  if(!v.orders.length&&!v.projects.length)refreshOrders();}
 function portfolioValue(){ensureV4();let t=0;
  Object.entries(S.v4.portfolio).forEach(([id,h])=>{const st=S.v4.market.find(x=>x.id===id);
@@ -869,20 +885,27 @@ function acquireByStock(id){ensureV4();const st=S.v4.market.find(x=>x.id===id);i
  delete S.v4.portfolio[id];S.v4.market=S.v4.market.filter(x=>x.id!==id);
  const ind=pick(Object.keys(STOCK_NAMES));
  S.v4.market.push({id:"st"+Date.now(),name:pick(SUB_NAMES)+INDUSTRIES[ind].name+"控股",ind,
-  price:Math.round(rnd(20,300)*10)/10,prev:0,change:0,sharesOut:ri(2,30)*100000,
-  divYield:Math.round(rnd(0,5)*10)/10,vol:rnd(.015,.04),quality:ri(40,90),volume:ri(100,5000),hist:[]});
+  price:Math.round(rnd(20,280)*10)/10,prev:0,change:0,sharesOut:ri(5,40)*100000,
+  divYield:Math.round(rnd(2,6)*10)/10,pe:Math.round(rnd(10,32)*10)/10,trend:rnd(-.003,.003),
+  vol:rnd(.012,.03),quality:ri(40,90),volume:ri(200,4000),hist:[]});
  const ns=S.v4.market[S.v4.market.length-1];ns.prev=ns.price;ns.hist=[ns.price];
  log("🤝 持股收購成功！「"+st.name+"」成為子公司（"+INDUSTRIES[st.ind].name+"業）");
  saveAuto();renderAll();return true;}
 function stockMarketDaily(){ensureV4();
  S.v4.market.forEach(st=>{st.prev=st.price;
   const cyc=(S.indCycle[st.ind]||1)-1;
-  let chg=cyc*.012+(st.quality-60)*.00012+rnd(-st.vol,st.vol);
-  if(Math.random()<.012){const jump=rnd(-.16,.18);chg+=jump;
-   if(S.v4.portfolio[st.id]||Math.abs(jump)>.13)
-    log("📰 "+st.name+(jump>0?" 利多消息，股價大漲":" 利空消息，股價重挫")+" "+(jump*100).toFixed(1)+"%");}
-  st.price=Math.max(3,Math.round(st.price*(1+chg)*10)/10);
-  st.change=(st.price-st.prev)/st.prev*100;st.volume=ri(100,12000);
+  st.trend=clamp((st.trend||0)+rnd(-.0008,.0008),-.004,.004);
+  const noise=(rnd(-1,1)+rnd(-1,1)+rnd(-1,1))/3*st.vol*1.6;
+  let chg=cyc*.01+(st.quality-60)*.00008+st.trend+noise;
+  if(Math.random()<.012){const jump=rnd(-.09,.095);chg+=jump;
+   if(S.v4.portfolio[st.id]||Math.abs(jump)>.07)
+    log("📰 "+st.name+(jump>0?" 利多消息，股價大漲":" 利空消息，股價重挫"));}
+  chg=clamp(chg,-.10,.10); // 台股漲跌幅限制 ±10%
+  st.price=Math.max(5,Math.round(st.price*(1+chg)*10)/10);
+  st.price=clamp(st.price,Math.ceil(st.prev*.9*10)/10,Math.floor(st.prev*1.1*10)/10);
+  st.change=(st.price-st.prev)/st.prev*100;
+  st.volume=Math.max(50,Math.round(st.sharesOut/1000*rnd(.003,.035)*(1+Math.abs(chg)*8)));
+  if(st.pe)st.pe=Math.round(clamp(st.pe*(1+chg*.6),6,60)*10)/10;
   st.hist.push(st.price);if(st.hist.length>90)st.hist.shift();});}
 function buyLuxury(id){ensureV4();const L=LUXURIES.find(x=>x.id===id);if(!L)return false;
  if(S.v4.personalCash<L.price){log("⚠️ 個人現金不足買 "+L.name+"（需"+fmt(L.price)+"）");renderAll();return false;}
@@ -1119,7 +1142,7 @@ renderPanel=function(){ensureV4();
     st.price.toFixed(1)+"</b> <span class='"+(st.change>=0?"good":"bad")+"'>"+
     (st.change>=0?"▲":"▼")+Math.abs(st.change).toFixed(2)+"%</span>"+
     "<br><span class='small'>市值 "+fmt(st.price*st.sharesOut)+" · 成交量 "+st.volume.toLocaleString()+
-    " 張 · 股息率 "+st.divYield+"% · 公司體質 "+st.quality+"</span>"+
+    " 張 · 本益比 "+(st.pe||"-")+" 倍 · 股息殖利率 "+st.divYield+"% · 公司體質 "+st.quality+"</span>"+
     (hold?"<br>你持有 <b>"+hold.shares.toLocaleString()+" 股（"+pct.toFixed(2)+"%）</b> 均價 "+
      hold.avgCost.toFixed(1)+" 損益 <b class='"+(st.price>=hold.avgCost?"good":"bad")+"'>"+
      fmt((st.price-hold.avgCost)*hold.shares)+"</b>"+
@@ -1136,7 +1159,7 @@ renderPanel=function(){ensureV4();
    return "<div class='card'><b>"+s2.name+"</b> <span class='small'>"+INDUSTRIES[s2.ind].icon+
     INDUSTRIES[s2.ind].name+"</span><br>股價 <b>"+s2.price.toFixed(1)+"</b> <span class='"+
     (s2.change>=0?"good":"bad")+"'>"+(s2.change>=0?"▲":"▼")+Math.abs(s2.change).toFixed(2)+"%</span>"+
-    " <span class='small'>市值 "+fmt(s2.price*s2.sharesOut)+" · 股息 "+s2.divYield+"%</span>"+
+    " <span class='small'>市值 "+fmt(s2.price*s2.sharesOut)+" · 本益比 "+(s2.pe||"-")+" · 殖利率 "+s2.divYield+"%</span>"+
     (hold?"<br><span class='gold'>持有 "+hold.shares.toLocaleString()+" 股（"+
      (hold.shares/s2.sharesOut*100).toFixed(2)+"%）</span>":"")+
     "<div class='row'><button class='btn' onclick=\"selStock='"+s2.id+"';renderPanel()\">📊 詳情/買賣</button>"+
@@ -1204,10 +1227,18 @@ renderInfo=function(tut){_renderInfo4(tut);if(!S)return;ensureV4();
   (v.projects.length?"<br>📋 進行中專案 "+v.projects.length+" 個":"")+
   (v.weekly?"<br><span class='small'>🗞️ "+v.weekly.text+"</span>":"");
  grid.prepend(d);};
-Object.assign(window.__game,{settleMonth,tickDay,newGame,loadSlot,ensureV4,buyStock,sellStock,stockPct,acquireByStock,personalNet,
+Object.assign(window.__game,{settleMonth,tickDay,newGame,loadSlot,ipo,ensureV4,buyStock,sellStock,stockPct,acquireByStock,personalNet,
  portfolioValue,buyLuxury,sellLuxury,personalDividend,investPersonal,acceptOrder,declineOrder,
  assignProject,runCampaign,genDecision,resolveDecision,showDecision,checkTasks,stockMarketDaily,
  get selStock(){return selStock;},setSelStock:id=>selStock=id});
+const _ipo4=ipo;ipo=function(){const ok=_ipo4();if(ok){ensureV4();
+  const v=valuation();let target=clamp(40+(lastReport()&&lastReport().profit>0?60:0)+stageIdx()*25,40,250);
+  S.sharePrice=Math.round(target*10)/10;
+  S.totalShares=Math.max(100000,Math.round(v/S.sharePrice/1000)*1000);
+  S.myShares=Math.round(S.totalShares*S.equity/100);
+  S.stockHist=[S.sharePrice];
+  log("🔔 IPO 定價 "+S.sharePrice+" 元，流通股 "+S.totalShares.toLocaleString()+" 股，市值 "+fmt(S.sharePrice*S.totalShares));
+  renderAll();}return ok;};
 if(S){ensureV4();renderAll();}
 
 </script>
