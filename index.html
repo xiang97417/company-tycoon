@@ -810,10 +810,18 @@ resizeStage();
 if(S)renderAll();
 
 // ===== v4：股票市場/個人資產/經營感 =====
-const STOCK_NAMES={tech:["晶睿半導體","雲端智聯"],food:["味全餐飲","鮮食控股"],ecom:["快購電商","樂天選物"],
- game:["星遊娛樂","幻境遊戲"],mfg:["精工製造","宏達工業"],finance:["富邦金控","玉山銀行"],
- estate:["遠雄建設","國泰地產"],medical:["長庚醫療","生技先鋒"],entertain:["華納影視","星光娛樂"],
- logistics:["黑貓物流","長榮海運"],energy:["台電能源","綠能控股"],auto:["裕隆汽車","電動車王"]};
+const STOCK_NAMES={tech:["晶睿半導體","雲端智聯","星橋資訊","量子晶片","雲海數據"],
+ food:["味全餐飲","鮮食控股","山珍食品","日月茶飲","豐味餐飲"],
+ ecom:["快購電商","樂天選物","雲集商城","速達購物","好物嚴選"],
+ game:["星遊娛樂","幻境遊戲","龍騰遊戲","像素工坊","銀河互動"],
+ mfg:["精工製造","宏達工業","天工精密","永固材料","智造科技"],
+ finance:["富邦金控","玉山銀行","安信金控","華南證券","永豐租賃"],
+ estate:["遠雄建設","國泰地產","宏築建設","安家地產","城心開發"],
+ medical:["長庚醫療","生技先鋒","仁心醫療","康健生技","明德藥業"],
+ entertain:["華納影視","星光娛樂","夢工廠影業","聲浪音樂","銀幕傳媒"],
+ logistics:["黑貓物流","長榮海運","速通物流","環島貨運","飛馬快遞"],
+ energy:["台電能源","綠能控股","日光能源","風海電力","儲能新創"],
+ auto:["裕隆汽車","電動車王","馳騁汽車","智駕科技","輪動零件"]};
 const LUXURIES=[{id:"watch",name:"⌚ 限量名錶",price:800000},{id:"car",name:"🏎️ 超級跑車",price:6000000},
  {id:"house",name:"🏡 豪宅別墅",price:18000000},{id:"art",name:"🖼️ 名畫收藏",price:3000000},
  {id:"yacht",name:"🛥️ 豪華遊艇",price:25000000},{id:"winery",name:"🍷 法國酒莊",price:50000000},
@@ -2837,6 +2845,620 @@ Object.assign(window.__game,{SPEED_LEVELS,speedLevel,cycleSpeed,advanceRealTime,
  panelAutoPaused,upcomingNotices,tickDay,renderBottom,
  get speedAcc(){return speedAcc;}});
 if(S){ensureV6();speed=1;renderAll();}
+
+// ===== v7：真收購你的公司 / 個人資金轉行業投資 / 60家股票市場 =====
+let stockFilter={q:"",ind:"all",sort:"change"};
+function genOneStock(name,ind){const tier=Math.random();let price,sharesOut,vol,quality;
+ if(tier<.14){price=Math.round(rnd(450,1100)*10)/10;sharesOut=ri(80,200)*100000;vol=rnd(.006,.012);quality=ri(75,96);}
+ else if(tier<.4){price=Math.round(rnd(150,450)*10)/10;sharesOut=ri(30,80)*100000;vol=rnd(.01,.02);quality=ri(55,85);}
+ else{price=Math.round(rnd(15,180)*10)/10;sharesOut=ri(5,30)*100000;vol=rnd(.018,.035);quality=ri(35,75);}
+ const growth=quality>80&&Math.random()<.4;
+ return{id:"st"+Math.random().toString(36).slice(2,9),name,ind,price,prev:price,change:0,sharesOut,
+  divYield:growth?Math.round(rnd(0,1.8)*10)/10:Math.round(rnd(2,6)*10)/10,
+  pe:Math.round(clamp(28-quality*.18+rnd(-3,6),8,45)*10)/10,vol,quality,
+  trend:rnd(-.003,.003),volume:Math.max(50,Math.round(sharesOut/1000*rnd(.004,.03))),hist:[price]};}
+function expandMarket(){ensureV4();const m=S.v4.market;
+ Object.keys(STOCK_NAMES).forEach(ind=>{
+  STOCK_NAMES[ind].forEach(nm=>{
+   if(!m.some(x=>x.name===nm))m.push(genOneStock(nm,ind));});
+  let guard=0;
+  while(m.filter(x=>x.ind===ind).length<5&&guard++<10)
+   m.push(genOneStock(pick(SUB_NAMES)+INDUSTRIES[ind].name+"控股",ind));});
+ return m.length;}
+function ensureV7(){if(!S)return null;ensureV6();expandMarket();
+ if(!S.v7)S.v7={offer:null,hostile:null,personalSubs:[],legacy:{sold:[],lives:1},
+  lastOfferDay:-99,influenceDay:-99,boardSeats:[]};
+ const v=S.v7;v.personalSubs=v.personalSubs||[];
+ v.legacy=v.legacy||{sold:[],lives:1};v.legacy.sold=v.legacy.sold||[];
+ return v;}
+function setStockFilter(k,val){stockFilter[k]=val;renderPanel(true);return stockFilter;}
+function filteredStocks(){ensureV7();let list=S.v4.market.slice();
+ if(stockFilter.ind!=="all")list=list.filter(x=>x.ind===stockFilter.ind);
+ if(stockFilter.q)list=list.filter(x=>x.name.includes(stockFilter.q));
+ const by={change:(a,b)=>b.change-a.change,drop:(a,b)=>a.change-b.change,
+  mcap:(a,b)=>b.price*b.sharesOut-a.price*a.sharesOut,
+  price:(a,b)=>b.price-a.price,yield:(a,b)=>b.divYield-a.divYield,
+  volume:(a,b)=>b.volume-a.volume};
+ list.sort(by[stockFilter.sort]||by.change);return list;}
+// ===== 個人資金入股 / 影響決策 / 收購 =====
+function personalStakeBuy(id,targetPct){ensureV7();
+ const st=S.v4.market.find(x=>x.id===id);if(!st)return false;
+ const cur=stockPct(id);if(cur>=targetPct){log("⚠️ 已持有 "+st.name+" "+cur.toFixed(1)+"%");return false;}
+ const need=Math.ceil(st.sharesOut*targetPct/100-(S.v4.portfolio[id]?.shares||0));
+ const cost=Math.round(st.price*need*1.0015);
+ if(S.v4.personalCash<cost){log("⚠️ 個人現金不足入股 "+st.name+" 到 "+targetPct+"%（需 "+fmt(cost)+"）");renderAll();return false;}
+ const ok=buyStock(id,need);
+ if(ok)log("👑 個人入股 "+st.name+" 達 "+stockPct(id).toFixed(1)+"%"+
+  (stockPct(id)>=10?"，進入董事會":"")+(stockPct(id)>=30?"，可收購整家公司":""));
+ renderAll();return ok;}
+function influenceStock(id,action){ensureV7();
+ const st=S.v4.market.find(x=>x.id===id),pct=stockPct(id);
+ if(!st||pct<10){log("⚠️ 持股達 10% 進董事會才能影響 "+(st?st.name:"該公司")+" 決策");return false;}
+ if(S.day-S.v7.influenceDay<20){log("⚠️ 董事影響力冷卻中（20 天一次）");return false;}
+ S.v7.influenceDay=S.day;let msg="";
+ if(action==="dividend"){const amt=Math.round(st.price*(S.v4.portfolio[id]?.shares||0)*.03);
+  S.v4.personalCash+=amt;st.divYield=clamp(st.divYield+.5,0,6.5);
+  msg="你推動 "+st.name+" 加發股利，個人入帳 "+fmt(amt);}
+ else if(action==="expand"){st.quality=clamp(st.quality+5,0,100);
+  st.price=clamp(Math.round(st.price*1.05*10)/10,5,1200);
+  msg="你推動 "+st.name+" 擴張投資，股價上漲、體質提升";}
+ else{st.quality=clamp(st.quality+3,0,100);
+  st.price=clamp(Math.round(st.price*1.03*10)/10,5,1200);
+  msg="你推動 "+st.name+" 管理層改組，市場正面看待";}
+ log("🪑 董事影響："+msg);saveAuto();renderAll();return true;}
+function personalAcquireListed(id){ensureV7();
+ const st=S.v4.market.find(x=>x.id===id);if(!st)return false;
+ if(stockPct(id)<30){log("⚠️ 個人持股達 30% 才能收購 "+st.name);return false;}
+ const h=S.v4.portfolio[id],remain=st.sharesOut-h.shares;
+ const cost=Math.round(remain*st.price*1.2);
+ if(S.v4.personalCash<cost){log("⚠️ 個人現金不足收購 "+st.name+"（需 "+fmt(cost)+"，只用個人錢）");renderAll();return false;}
+ S.v4.personalCash-=cost;S.acquired++;
+ S.v7.personalSubs.push({name:st.name,city:pick(WORLD_CITIES)[0],ind:st.ind,gm:pick(NAMES),
+  baseRev:Math.max(300000,Math.round(st.price*st.sharesOut/24)),lastRev:0,lastProfit:0,level:3,owner:"personal"});
+ delete S.v4.portfolio[id];S.v4.market=S.v4.market.filter(x=>x.id!==id);
+ expandMarket();
+ log("👑 個人收購成功！「"+st.name+"」成為你個人持有的"+INDUSTRIES[st.ind].name+"業子公司，利潤進個人帳戶");
+ saveAuto();renderAll();return true;}
+function personalAcquireTarget(id){ensureV7();ensureV2();
+ const t=S.targets.find(x=>x.id===id);if(!t)return false;
+ if(S.v4.personalCash<t.ask){log("⚠️ 個人現金不足收購 "+t.name+"（需 "+fmt(t.ask)+"）");renderAll();return false;}
+ S.v4.personalCash-=t.ask;S.acquired++;
+ S.v7.personalSubs.push({name:t.name,city:pick(WORLD_CITIES)[0],ind:t.ind,gm:pick(NAMES),
+  baseRev:Math.max(200000,Math.round((t.rev||t.ask*.2)/12)),lastRev:0,lastProfit:0,level:2,owner:"personal"});
+ S.targets=S.targets.filter(x=>x.id!==id);refreshTargets();
+ log("👑 個人出資收購「"+t.name+"」（"+INDUSTRIES[t.ind].name+"業），轉做別行業的第一步");
+ saveAuto();renderAll();return true;}
+function foundPersonalSub(ind){ensureV7();
+ if(!INDUSTRIES[ind])return false;
+ const cost=2000000;
+ if(S.v4.personalCash<cost){log("⚠️ 個人現金不足開新行業公司（需 200 萬）");renderAll();return false;}
+ S.v4.personalCash-=cost;
+ const name=pick(SUB_NAMES)+INDUSTRIES[ind].name;
+ S.v7.personalSubs.push({name,city:pick(WORLD_CITIES)[0],ind,gm:pick(NAMES),
+  baseRev:400000,lastRev:0,lastProfit:0,level:1,owner:"personal"});
+ log("👑 你以個人資金創辦「"+name+"」（"+INDUSTRIES[ind].name+"業），舊公司保留，雙線經營");
+ saveAuto();renderAll();return true;}
+function sellPersonalSub(i){ensureV7();const s=S.v7.personalSubs[i];if(!s)return false;
+ const price=Math.round(Math.max(s.baseRev*24,1000000));
+ S.v4.personalCash+=price;S.v7.personalSubs.splice(i,1);
+ log("💸 賣出個人子公司「"+s.name+"」，入帳 "+fmt(price));
+ saveAuto();renderAll();return true;}
+// ===== 有人收購你的公司 =====
+const BUYERS=["宏遠資本","藍海投資集團","星辰控股","跨國財團 Aurelia","迅捷實業","永豐投資","天工集團","私募基金 Meridian"];
+function takeoverPrice(premium){return Math.round(valuation()*(premium||1.35));}
+function generateTakeoverOffer(force,hostile){ensureV7();
+ if(S.v7.offer&&!force)return S.v7.offer;
+ if(!force&&(stageIdx()<1||S.day-S.v7.lastOfferDay<60))return null;
+ const giant=S.rivals.slice().sort((a,b)=>(b.fin?.mcap||0)-(a.fin?.mcap||0))[0];
+ const buyer=hostile&&giant?giant.name:pick(BUYERS);
+ const premium=hostile?rnd(1.05,1.2):rnd(1.25,1.6);
+ const offer={buyer,hostile:!!hostile,premium:Math.round(premium*100)/100,
+  price:takeoverPrice(premium),round:1,day:S.day,expires:S.day+30,
+  boardSupport:clamp(Math.round(35+(premium-1)*120+(lastReport()&&lastReport().profit<0?15:-5)),5,95)};
+ S.v7.offer=offer;S.v7.lastOfferDay=S.day;
+ const proceeds=Math.round(offer.price*equityPct()/100);
+ addInbox({kind:"takeover",severity:"critical",
+  title:(hostile?"🦈 惡意收購":"🤝 收購出價")+"："+buyer+" 想買你的公司",
+  desc:buyer+" 出價 "+fmt(offer.price)+" 收購「"+S.name+"」（估值溢價 "+Math.round((premium-1)*100)+
+   "%），你持股 "+equityPct().toFixed(1)+"%，賣掉個人可得約 "+fmt(proceeds)+
+   "。董事會支持度約 "+offer.boardSupport+"%。"+(hostile?"對方已在市場悄悄買股，不處理可能失去控制權。":""),
+  opts:["接受出價，進入董事會/股東表決","抬價，要求更高溢價","拒絕收購",hostile?"毒丸防禦：回購鞏固控制權":"尋找白衣騎士競價"],
+  payload:{}});
+ log("🤝 "+buyer+" 出價 "+fmt(offer.price)+" 收購你的公司，去收件匣處理");
+ saveAuto();return offer;}
+function boardShareholderVote(offer){
+ const boardPass=offer.boardSupport>=50||Math.random()*100<offer.boardSupport;
+ let shPass=true,shPct=100;
+ if(S.listed){shPct=Math.round(clamp(equityPct()+(S.shSupport||70)*(100-equityPct())/100+
+   (offer.premium-1)*30,0,100));shPass=shPct>=50;}
+ return{boardPass,shPass,shPct};}
+function acceptTakeover(){ensureV7();const offer=S.v7.offer;if(!offer)return false;
+ const vote=boardShareholderVote(offer);
+ if(!vote.boardPass||!vote.shPass){
+  offer.premium=Math.round((offer.premium+.12)*100)/100;
+  offer.price=takeoverPrice(offer.premium);offer.boardSupport=clamp(offer.boardSupport+18,0,98);
+  log("🏛️ 表決未通過（董事會 "+(vote.boardPass?"通過":"否決")+"、股東支持 "+vote.shPct+
+   "%），買家加價到 "+fmt(offer.price)+" 重新談判");
+  addInbox({kind:"takeover",severity:"critical",
+   title:"🤝 買家加價："+offer.buyer+" 新出價 "+fmt(offer.price),
+   desc:"上一輪表決未過，"+offer.buyer+" 提高溢價到 "+Math.round((offer.premium-1)*100)+
+    "%，董事會支持度升至 "+offer.boardSupport+"%。要接受嗎？",
+   opts:["接受新出價，重新表決","再抬價","拒絕收購","毒丸防禦"],payload:{}});
+  saveAuto();renderAll();return false;}
+ const proceeds=Math.round(offer.price*equityPct()/100);
+ S.v4.personalCash+=proceeds;
+ S.v7.legacy.sold.push({name:S.name,ind:S.ind,price:offer.price,proceeds,
+  buyer:offer.buyer,day:S.day,year:S.year,month:S.month});
+ if(!S.achieved.includes("賣掉公司套現"))S.achieved.push("賣掉公司套現");
+ S.v7.offer=null;S.v7.hostile=null;
+ log("💰 公司賣給 "+offer.buyer+"！個人入帳 "+fmt(proceeds)+"，個人現金 "+fmt(S.v4.personalCash));
+ saveAuto();showSecondLife(proceeds,offer.buyer);return true;}
+function negotiateTakeover(){ensureV7();const offer=S.v7.offer;if(!offer)return false;
+ offer.round++;
+ if(offer.round>3||Math.random()<.3){
+  log("🤝 "+offer.buyer+" 談判破裂，撤回收購出價");
+  S.v7.offer=null;saveAuto();renderAll();return false;}
+ offer.premium=Math.round((offer.premium+rnd(.08,.18))*100)/100;
+ offer.price=takeoverPrice(offer.premium);
+ offer.boardSupport=clamp(offer.boardSupport+12,0,98);
+ addInbox({kind:"takeover",severity:"critical",
+  title:"🤝 談判進展："+offer.buyer+" 提高出價到 "+fmt(offer.price),
+  desc:"第 "+offer.round+" 輪談判，溢價 "+Math.round((offer.premium-1)*100)+
+   "%，你賣掉可得約 "+fmt(Math.round(offer.price*equityPct()/100))+"。董事會支持度 "+offer.boardSupport+"%。",
+  opts:["接受出價，進入表決","再抬價","拒絕收購","毒丸防禦"],payload:{}});
+ log("🤝 談判抬價成功，新出價 "+fmt(offer.price));
+ saveAuto();renderAll();return true;}
+function rejectTakeover(){ensureV7();const offer=S.v7.offer;if(!offer)return false;
+ log("🚫 你拒絕 "+offer.buyer+" 的收購，繼續自己經營");
+ if(offer.hostile&&S.listed&&equityPct()<35){
+  S.v7.hostile={buyer:offer.buyer,pct:Math.round(100-equityPct())*.4,day:S.day};
+  log("🦈 對方轉入惡意收購，已悄悄買下約 "+S.v7.hostile.pct+"% 股份！回購或提高支持度防禦");}
+ S.v7.offer=null;saveAuto();renderAll();return true;}
+function poisonPill(){ensureV7();const cost=Math.round(valuation()*.08);
+ if(S.cash+S.v4.personalCash<cost){log("⚠️ 資金不足毒丸防禦（需 "+fmt(cost)+"）");return false;}
+ const fromCo=Math.min(S.cash,cost);S.cash-=fromCo;S.v4.personalCash-=(cost-fromCo);
+ if(S.listed){S.myShares=Math.round(S.myShares*1.18);syncEquity();}
+ else S.equity=clamp(S.equity+8,0,100);
+ S.shSupport=clamp((S.shSupport||70)+10,0,100);
+ if(S.v7.hostile)S.v7.hostile.pct=Math.max(0,S.v7.hostile.pct-15);
+ S.v7.offer=null;
+ log("🛡️ 毒丸防禦成功，控制權鞏固，你的股權 "+equityPct().toFixed(1)+"%");
+ saveAuto();renderAll();return true;}
+function hostileMonthly(){ensureV7();const h=S.v7.hostile;if(!h||!S.listed)return;
+ h.pct+=ri(4,9);
+ log("🦈 惡意收購進逼："+h.buyer+" 持股已達約 "+h.pct+"%，你的股權 "+equityPct().toFixed(1)+"%");
+ if(h.pct>100-equityPct()||(equityPct()<20&&h.pct>45)){
+  const price=takeoverPrice(1.15),proceeds=Math.round(price*equityPct()/100);
+  S.v4.personalCash+=proceeds;
+  S.v7.legacy.sold.push({name:S.name,ind:S.ind,price,proceeds,buyer:h.buyer+"（惡意收購）",
+   day:S.day,year:S.year,month:S.month});
+  S.v7.hostile=null;S.v7.offer=null;
+  log("💀 你失去控制權，公司被 "+h.buyer+" 惡意收購，個人套現 "+fmt(proceeds));
+  saveAuto();showSecondLife(proceeds,h.buyer,true);}}
+function showSecondLife(proceeds,buyer,forced){ensureV7();paused=true;
+ const inds=Object.keys(INDUSTRIES);
+ $("#overlay").style.display="flex";
+ $("#overlay").innerHTML="<div class='box'><h1>👑 第二人生</h1>"+
+ "<p style='text-align:center'>"+(forced?"公司被惡意收購":"你把公司賣給 "+buyer)+
+ "，個人入帳 <b class='gold'>"+fmt(proceeds)+"</b><br>個人現金 <b>"+fmt(S.v4.personalCash)+
+ "</b> · 個人淨資產 "+fmt(personalNet())+"<br>股票、奢侈品、個人子公司與成就全部保留。</p>"+
+ "<label>新公司名稱</label><input id='coName2' value='云卿新集團' maxlength='12'>"+
+ "<label>轉做哪個行業？（個人出資創業）</label><div class='ind'>"+
+ inds.map(k=>"<button data-newind='"+k+"'>"+INDUSTRIES[k].icon+" "+INDUSTRIES[k].name+"</button>").join("")+"</div>"+
+ "<label>投入創業資金</label><div class='ind'>"+
+ [[2000000,"200萬"],[10000000,"1000萬"],[50000000,"5000萬"]].map(([v,n])=>
+ "<button data-newcash='"+v+"'>"+n+"</button>").join("")+"</div>"+
+ "<p class='small' id='secondHint'>先選行業與資金，再按創業。資金從個人帳戶扣，剩下的繼續投資股票。</p>"+
+ "<button class='btn gold' id='secondBtn' style='width:100%;padding:15px;font-size:18px;margin-top:10px'>🚀 用個人資金重新創業</button>"+
+ "<button class='btn' id='retireBtn' style='width:100%;padding:12px;margin-top:8px'>🏖️ 先退休，靠股票與個人子公司過活</button></div>";
+ let selInd2=null,selCash2=2000000;
+ $("#overlay").querySelectorAll("[data-newind]").forEach(b=>b.onclick=()=>{
+  selInd2=b.dataset.newind;
+  $("#overlay").querySelectorAll("[data-newind]").forEach(x=>x.classList.toggle("on",x===b));});
+ $("#overlay").querySelectorAll("[data-newcash]").forEach(b=>b.onclick=()=>{
+  selCash2=+b.dataset.newcash;
+  $("#overlay").querySelectorAll("[data-newcash]").forEach(x=>x.classList.toggle("on",x===b));});
+ $("#secondBtn").onclick=()=>{
+  if(!selInd2){$("#secondHint").textContent="⚠️ 先選一個行業";return;}
+  startSecondLife(selInd2,$("#coName2").value.trim(),selCash2);};
+ $("#retireBtn").onclick=()=>{showEnding(true);};}
+function startSecondLife(ind,name,capital){ensureV7();
+ capital=Math.min(capital,S.v4.personalCash);
+ if(capital<500000){log("⚠️ 個人現金不足創業");return false;}
+ const keep={personalCash:S.v4.personalCash-capital,portfolio:S.v4.portfolio,
+  luxuries:S.v4.luxuries,persMiles:S.v4.persMiles,stats:S.v4.stats,
+  settings:S.v6.settings,personalSubs:S.v7.personalSubs,legacy:S.v7.legacy,
+  achieved:S.achieved.slice(),market:S.v4.market};
+ keep.legacy.lives=(keep.legacy.lives||1)+1;
+ $("#overlay").style.display="none";
+ newGame(name||"云卿新集團",ind,capital);
+ S.v4.personalCash=keep.personalCash;S.v4.portfolio=keep.portfolio;
+ S.v4.luxuries=keep.luxuries;S.v4.persMiles=keep.persMiles;S.v4.stats=keep.stats;
+ S.v4.market=keep.market;S.v6.settings=keep.settings;
+ S.v7.personalSubs=keep.personalSubs;S.v7.legacy=keep.legacy;
+ S.achieved=[...new Set([...keep.achieved,"第二人生：轉做"+INDUSTRIES[ind].name+"業"])];
+ S.tutorial=3;paused=false;
+ log("🚀 第二人生開始！你以個人資金 "+fmt(capital)+" 創辦「"+S.name+"」（"+INDUSTRIES[ind].name+
+  "業），個人現金剩 "+fmt(S.v4.personalCash));
+ saveAuto();renderAll();return true;}
+// 收件匣收購選項攔截
+const _resolveInbox7=resolveInboxItem;
+resolveInboxItem=function(id,i){ensureV7();
+ const item=S.v6.inbox.find(x=>x.id===id);
+ if(item&&item.kind==="takeover"){
+  S.v6.inbox=S.v6.inbox.filter(x=>x.id!==id);
+  if(modalState.open&&modalState.itemId===id)closeEventModal();
+  updateBell();
+  if(i===0)return acceptTakeover();
+  if(i===1)return negotiateTakeover();
+  if(i===2)return rejectTakeover();
+  return poisonPill();}
+ return _resolveInbox7(id,i);};
+// 月結算：個人子公司利潤 + 收購出價/惡意收購推進
+const _settle7=settleMonth;
+settleMonth=function(){const r=_settle7();if(!r||S.over)return r;ensureV7();
+ let persProfit=0;
+ S.v7.personalSubs.forEach(s=>{const cyc=S.indCycle[s.ind]||1;
+  s.lastRev=Math.round(s.baseRev*cyc*rnd(.85,1.2));
+  s.lastProfit=Math.round(s.lastRev*rnd(.05,.25));
+  persProfit+=s.lastProfit;});
+ if(persProfit>0){S.v4.personalCash+=persProfit;
+  log("👑 個人子公司本月利潤入個人帳戶 +"+fmt(persProfit));}
+ hostileMonthly();
+ if(!S.v7.offer&&!S.v7.hostile&&stageIdx()>=1){
+  const giant=S.rivals.some(x=>(x.fin?.mcap||0)>valuation()*2.5);
+  const hostileRisk=S.listed&&equityPct()<35&&(S.shSupport||70)<55;
+  if(Math.random()<(giant?.3:.16))
+   generateTakeoverOffer(false,hostileRisk&&Math.random()<.6);}
+ saveAuto();return r;};
+// ===== 股票頁重做：60家搜尋/篩選/排行 =====
+function stockPanelHtml(){ensureV7();const v=S.v4;
+ const pv=portfolioValue(),pc=portfolioCost(),pl=pv-pc;
+ let h="<h2>📈 證券交易所（"+v.market.length+" 家上市公司）</h2>"+
+ "<div class='card'>👑 個人現金 <b class='gold'>"+fmt(v.personalCash)+"</b> · 持股市值 "+fmt(pv)+
+ " · 未實現損益 <b class='"+(pl>=0?"good":"bad")+"'>"+(pl>=0?"+":"")+fmt(pl)+"</b>"+
+ "<br><span class='small'>個人資金買股：持股 10% 進董事會影響決策，30% 可個人收購整家公司。12 行業每業至少 5 家。</span></div>";
+ if(S.listed)h+="<div class='card'><b>"+S.name+"（你的公司）</b> 股價 "+S.sharePrice.toFixed(1)+
+  " · 你持股 "+equityPct().toFixed(1)+"%"+
+  (equityPct()<35?" <span class='bad'>⚠️ 持股偏低，惡意收購風險</span>":"")+
+  "<div class='row'><button class='btn gold' onclick='issueShares()'>增發籌資</button>"+
+  "<button class='btn' onclick='buyback()'>回購防禦</button>"+
+  "<button class='btn' onclick='dividend()'>配息</button>"+
+  "<button class='btn red' onclick='generateTakeoverOffer(true,false)'>🤝 尋求買家出價</button></div></div>";
+ h+="<div class='card'><b>🔍 搜尋與篩選</b><div class='row'>"+
+  "<input id='stockQ' value='"+stockFilter.q+"' placeholder='輸入公司名' style='flex:1;min-height:52px;font-size:16px;border-radius:10px;background:#0d1624;color:#fff;border:1px solid #4a6f9e;padding:8px'>"+
+  "<button class='btn gold' onclick=\"setStockFilter('q',document.getElementById('stockQ').value.trim())\">搜尋</button>"+
+  "<button class='btn' onclick=\"setStockFilter('q','')\">清除</button></div>"+
+  "<div class='row'><button class='btn "+(stockFilter.ind==="all"?"gold":"")+"' onclick=\"setStockFilter('ind','all')\">全部行業</button>"+
+  Object.keys(INDUSTRIES).map(k=>"<button class='btn "+(stockFilter.ind===k?"gold":"")+
+   "' onclick=\"setStockFilter('ind','"+k+"')\">"+INDUSTRIES[k].icon+INDUSTRIES[k].name+"</button>").join("")+"</div>"+
+  "<div class='row'>排行："+[["change","漲幅榜"],["drop","跌幅榜"],["mcap","市值榜"],["price","股價榜"],["yield","殖利率"],["volume","成交量"]]
+  .map(([k,n])=>"<button class='btn "+(stockFilter.sort===k?"gold":"")+"' onclick=\"setStockFilter('sort','"+k+"')\">"+n+"</button>").join("")+"</div></div>";
+ const st=v.market.find(x=>x.id===selStock);
+ if(st){const hold=v.portfolio[st.id],pct=stockPct(st.id);
+  h+="<div class='card' style='border-color:#ffd76a'><b style='font-size:17px'>"+st.name+"</b> "+
+   INDUSTRIES[st.ind].icon+INDUSTRIES[st.ind].name+"業<br>股價 <b class='gold' style='font-size:19px'>"+
+   st.price.toFixed(1)+"</b> <span class='"+(st.change>=0?"good":"bad")+"'>"+
+   (st.change>=0?"▲":"▼")+Math.abs(st.change).toFixed(2)+"%</span>"+
+   "<br><span class='small'>市值 "+fmt(st.price*st.sharesOut)+" · 成交量 "+st.volume.toLocaleString()+
+   " 張 · 本益比 "+(st.pe||"-")+" 倍 · 殖利率 "+st.divYield+"% · 體質 "+st.quality+"</span>"+
+   (hold?"<br>你持有 <b>"+hold.shares.toLocaleString()+" 股（"+pct.toFixed(2)+"%）</b> 均價 "+
+    hold.avgCost.toFixed(1)+" 損益 <b class='"+(st.price>=hold.avgCost?"good":"bad")+"'>"+
+    fmt((st.price-hold.avgCost)*hold.shares)+"</b>":"")+
+   "<canvas class='chart' id='selChart' width='600' height='110'></canvas>"+
+   "<div class='row'>買入："+[100,1000,10000].map(n=>
+    "<button class='btn gold' onclick=\"buyStock('"+st.id+"',"+n+")\">"+n.toLocaleString()+"股</button>").join("")+"</div>"+
+   "<div class='row'>個人入股到："+[10,30,51].map(p=>
+    "<button class='btn' onclick=\"personalStakeBuy('"+st.id+"',"+p+")\">"+p+"%</button>").join("")+"</div>"+
+   (pct>=10?"<div class='row'>🪑 董事影響："+
+    "<button class='btn' onclick=\"influenceStock('"+st.id+"','dividend')\">要求加發股利</button>"+
+    "<button class='btn' onclick=\"influenceStock('"+st.id+"','expand')\">推動擴張</button>"+
+    "<button class='btn' onclick=\"influenceStock('"+st.id+"','reorg')\">推動改組</button></div>":"")+
+   (hold?"<div class='row'>賣出："+[100,1000,10000].map(n=>
+    "<button class='btn' onclick=\"sellStock('"+st.id+"',"+n+")\">"+n.toLocaleString()+"股</button>").join("")+
+    "<button class='btn red' onclick=\"sellStock('"+st.id+"',999999999)\">全部賣出</button></div>":"")+
+   (pct>=30?"<div class='row'><button class='btn red' onclick=\"personalAcquireListed('"+st.id+"')\">👑 個人資金收購整家公司</button>"+
+    "<button class='btn' onclick=\"acquireByStock('"+st.id+"')\">🏢 公司資金收購</button></div>":
+    "<p class='small'>個人持股達 30% 可用個人資金收購整家公司（目前 "+pct.toFixed(2)+"%）</p>")+"</div>";}
+ const list=filteredStocks();
+ h+="<h3>📋 股票清單（"+list.length+" 家）</h3>"+
+  (list.length?list.map((s2,idx)=>{const hold=v.portfolio[s2.id];
+   return "<div class='card'><b>"+(idx+1)+". "+s2.name+"</b> <span class='small'>"+INDUSTRIES[s2.ind].icon+
+    INDUSTRIES[s2.ind].name+"</span><br>股價 <b>"+s2.price.toFixed(1)+"</b> <span class='"+
+    (s2.change>=0?"good":"bad")+"'>"+(s2.change>=0?"▲":"▼")+Math.abs(s2.change).toFixed(2)+"%</span>"+
+    " <span class='small'>市值 "+fmt(s2.price*s2.sharesOut)+" · 本益比 "+(s2.pe||"-")+" · 殖利率 "+s2.divYield+"%</span>"+
+    (hold?"<br><span class='gold'>持有 "+hold.shares.toLocaleString()+" 股（"+
+     (hold.shares/s2.sharesOut*100).toFixed(2)+"%）</span>":"")+
+    "<div class='row'><button class='btn' onclick=\"selStock='"+s2.id+"';renderPanel(true)\">📊 詳情/買賣</button>"+
+    "<button class='btn gold' onclick=\"buyStock('"+s2.id+"',1000)\">買1000股</button></div></div>";}).join("")
+  :"<p class='small'>沒有符合的股票，換個關鍵字或行業</p>");
+ return h;}
+function personalInvestHtml(){ensureV7();const v=S.v7;
+ let h="<h3>👑 個人資金投資（轉做別行業）</h3>"+
+ "<div class='card'>個人現金 <b class='gold'>"+fmt(S.v4.personalCash)+"</b>"+
+ (v.offer?"<br>🤝 <b>"+v.offer.buyer+"</b> 出價 "+fmt(v.offer.price)+" 收購你的公司（去收件匣處理）":"")+
+ (v.hostile?"<br><span class='bad'>🦈 惡意收購進逼中："+v.hostile.buyer+" 已買約 "+v.hostile.pct+"%</span>":"")+
+ "<div class='row'><button class='btn gold' onclick='generateTakeoverOffer(true,false)'>🤝 尋求買家收購我的公司</button>"+
+ "<button class='btn' onclick='openInbox()'>🔔 處理收購出價</button></div>"+
+ "<span class='small'>賣掉公司後個人資產暴增，可保留股票與成就，轉做別行業重新創業（第二人生）。</span></div>"+
+ "<h3>🏢 個人持有子公司（"+v.personalSubs.length+" 家，利潤進個人帳戶）</h3>"+
+ (v.personalSubs.map((s,i)=>"<div class='card'><b>"+s.name+"</b> "+INDUSTRIES[s.ind].icon+
+  INDUSTRIES[s.ind].name+"業 · "+s.city+"<br><span class='small'>上月營收 "+fmt(s.lastRev||0)+
+  " · 利潤 <b class='good'>"+fmt(s.lastProfit||0)+"</b> · 總經理 "+s.gm+"</span>"+
+  "<div class='row'><button class='btn red' onclick='sellPersonalSub("+i+")'>賣出子公司</button></div></div>").join("")
+  ||"<p class='small'>還沒有個人子公司，可在股票頁收購上市公司，或下方收購非上市公司</p>")+
+ "<h3>🌱 個人出資開新行業公司（200 萬，舊公司保留）</h3><div class='row'>"+
+ Object.keys(INDUSTRIES).filter(k=>k!==S.ind).map(k=>
+  "<button class='btn' onclick=\"foundPersonalSub('"+k+"')\">"+INDUSTRIES[k].icon+INDUSTRIES[k].name+"</button>").join("")+"</div>"+
+ "<h3>🤝 個人收購非上市公司</h3>"+
+ (S.targets||[]).map(t=>"<div class='card'><b>"+t.name+"</b> "+INDUSTRIES[t.ind].name+
+  "業 · 要價 <b class='gold'>"+fmt(t.ask)+"</b> · 年營收 "+fmt(t.rev||0)+
+  "<div class='row'><button class='btn gold' onclick=\"personalAcquireTarget('"+t.id+"')\">👑 個人資金收購</button></div></div>").join("");
+ if(v.legacy.sold.length)h+="<h3>📜 賣公司紀錄（第 "+v.legacy.lives+" 人生）</h3>"+
+  v.legacy.sold.map(x=>"<div class='small'>第"+x.year+"年"+x.month+"月 賣掉「"+x.name+"」給 "+x.buyer+
+   "，套現 "+fmt(x.proceeds)+"</div>").join("");
+ return h;}
+const _renderPanel7=renderPanel;
+renderPanel=function(force){ensureV7();
+ if(panelTab==="stock"&&S){const P=$("#panel");P.style.display="block";
+  P.innerHTML=stockPanelHtml();
+  const pc=document.createElement("button");pc.id="panelClose";pc.textContent="✕";pc.title="關閉";
+  pc.onclick=()=>{panelTab=null;renderBottom();renderPanel(true);};P.prepend(pc);
+  drawSelStock();updateBell();return;}
+ _renderPanel7(force);
+ if((panelTab==="personal"||panelTab==="buy")&&S){
+  const P=$("#panel");const d=document.createElement("div");
+  d.innerHTML=personalInvestHtml();P.appendChild(d);}};
+const _newGame7=newGame;
+newGame=function(n,i,c){_newGame7(n,i,c);S.v7=null;ensureV7();renderAll();};
+const _load7=loadSlot;
+loadSlot=function(n){const ok=_load7(n);if(ok){ensureV7();renderAll();}return ok;};
+Object.assign(window.__game,{ensureV7,expandMarket,filteredStocks,setStockFilter,
+ personalStakeBuy,influenceStock,personalAcquireListed,personalAcquireTarget,
+ foundPersonalSub,sellPersonalSub,generateTakeoverOffer,acceptTakeover,
+ negotiateTakeover,rejectTakeover,poisonPill,hostileMonthly,showSecondLife,
+ startSecondLife,boardShareholderVote,resolveInboxItem,settleMonth,newGame,loadSlot,
+ get stockFilter(){return stockFilter;}});
+if(S){ensureV7();renderAll();}
+
+// ===== v8：人事部 / 自動招聘設定 / 面試環節 =====
+function enrichCandidate(c){if(!c||c._hidden)return c;c._hidden=true;
+ c.potential=ri(30,98);c.hiddenLoyalty=ri(25,98);
+ c.problem=Math.random()<.16;c.expYears=ri(0,15);
+ c.salaryExpect=Math.round(c.salary*rnd(.95,1.25)/1000)*1000;
+ c.overtime=pick(["願意配合","偶爾可以","盡量不要","堅決不加班"]);
+ c.leaveReason=pick(["想換跑道","前公司沒發展","薪資太低","跟主管不合","公司倒閉","想挑戰自己"]);
+ c.interviewed=false;c.revealed={};return c;}
+const _newCandidate8=newCandidate;
+newCandidate=function(){return enrichCandidate(_newCandidate8());};
+function ensureV8(){if(!S)return null;ensureV7();
+ if(!S.v8)S.v8={settings:{enabled:false,targetTotal:10,roleTargets:{},skillMin:60,
+   salaryCap:80000,traitPref:"any",autoHire:true,monthlyBudget:300000,spentMonth:0},
+  interviewQueue:[],interview:null,stats:{hired:0,interviewed:0,rejected:0,trained:0},
+  lastAutoDay:-99,lastGenDay:-99};
+ const v=S.v8;v.settings=v.settings||{};v.interviewQueue=v.interviewQueue||[];
+ v.stats=v.stats||{hired:0,interviewed:0,rejected:0,trained:0};
+ S.candidates.forEach(enrichCandidate);S.employees.forEach(enrichCandidate);
+ return v;}
+function hrStaff(){return S.employees.filter(e=>e.role==="hr");}
+function hrHead(){const hs=hrStaff();if(!hs.length)return null;
+ return hs.find(e=>e.manager)||hs.slice().sort((a,b)=>b.skill-a.skill)[0];}
+function hrPower(){const hs=hrStaff(),head=hrHead();
+ return Math.round(hs.reduce((a,e)=>a+e.skill,0)+(head?head.skill*.6:0));}
+function setHrSetting(k,val){ensureV8();const st=S.v8.settings;
+ if(k==="enabled"||k==="autoHire")st[k]=!!val;
+ else if(k==="traitPref")st[k]=val;
+ else st[k]=clamp(+val||0,0,10000000);
+ log("👥 人事部設定更新："+k+" = "+st[k]);
+ saveAuto();renderPanel(true);return st;}
+function setRoleTarget(role,val){ensureV8();
+ S.v8.settings.roleTargets[role]=clamp(+val||0,0,200);
+ saveAuto();renderPanel(true);return S.v8.settings.roleTargets;}
+function candidatePasses(c){ensureV8();const st=S.v8.settings;
+ if(c.skill<st.skillMin)return false;
+ if(c.salary>st.salaryCap)return false;
+ if(st.traitPref!=="any"&&c.trait!==st.traitPref)return false;
+ const rt=st.roleTargets[c.role];
+ if(rt!=null&&rt>0&&S.employees.filter(e=>e.role===c.role).length>=rt)return false;
+ return true;}
+function autoRecruit(force){ensureV8();const st=S.v8.settings;
+ if(!st.enabled&&!force)return 0;
+ if(S.employees.length>=st.targetTotal)return 0;
+ const cap=OFFICES[S.office].cap+S.branches.length*15;
+ if(S.employees.length>=cap)return 0;
+ let hired=0;
+ const feeBase=20000;
+ const sorted=S.candidates.slice().sort((a,b)=>b.skill-a.skill);
+ for(const c of sorted){
+  if(S.employees.length>=st.targetTotal)break;
+  if(!candidatePasses(c))continue;
+  const fee=Math.round(feeBase*(1-hrPower()/400));
+  if(st.spentMonth+fee>st.monthlyBudget){log("👥 人事部招聘預算用完，本月暫停自動招聘");break;}
+  if(st.autoHire){
+   st.spentMonth+=fee;
+   if(hire(c.id)){hired++;S.v8.stats.hired++;
+    log("👥 人事部自動錄用 "+c.name+"（"+ROLES[c.role]+"，能力"+c.skill+"，招聘費 "+fmt(fee)+"）");}}
+  else if(!S.v8.interviewQueue.includes(c.id)){
+   S.v8.interviewQueue.push(c.id);
+   log("👥 人事部篩選出候選人 "+c.name+"（能力"+c.skill+"），已排入面試名單");}}
+ // 沒合格候選人時，人事部依能力找新候選人（品質受主管能力影響）
+ if(!hired&&S.employees.length<st.targetTotal&&S.day-S.v8.lastGenDay>=3){
+  S.v8.lastGenDay=S.day;
+  const c=newCandidate();
+  const boost=Math.round(hrPower()/8);
+  c.skill=clamp(c.skill+boost,35,99);
+  c.salary=Math.round(c.salary*(0.8+c.skill/100)/1000)*1000;
+  const weak=S.candidates.slice().sort((a,b)=>a.skill-b.skill)[0];
+  if(weak&&c.skill>weak.skill)S.candidates[S.candidates.indexOf(weak)]=c;
+  else S.candidates.push(c);
+  log("👥 人事部"+(hrHead()?"（主管 "+hrHead().name+"）":"")+"新找到候選人 "+c.name+"（能力"+c.skill+"）");}
+ if(hired)saveAuto();
+ return hired;}
+// ===== 面試 =====
+function startInterview(id){ensureV8();
+ const c=S.candidates.find(x=>x.id===id);if(!c)return false;
+ enrichCandidate(c);
+ S.v8.interview={candId:id,asked:[],second:false,score:50,
+  lines:[{who:"你",text:"你好，請先自我介紹一下。"},
+   {who:c.name,text:"您好，我是"+c.name+"，應徵"+ROLES[c.role]+"，有"+c.expYears+"年經驗，個性比較"+c.trait+"。"}]};
+ panelTab="hr";renderBottom();renderPanel(true);return true;}
+function interviewAnswer(c,q){
+ if(q==="exp")return "我做這行"+c.expYears+"年，上一份工作主要負責核心業務，"+
+  (c.skill>=75?"績效一直是前段班。":c.skill>=55?"表現算穩定。":"還在學習成長中。");
+ if(q==="salary")return "我期望月薪 "+fmt(c.salaryExpect)+" 左右"+
+  (c.salaryExpect>c.salary?"，不過可以談。":"，跟貴公司開的差不多。");
+ if(q==="overtime")return "加班的話，我"+c.overtime+
+  (c.overtime==="願意配合"?"，專案趕的時候沒問題。":"。");
+ if(q==="reason")return "離開上一家主要是"+c.leaveReason+"。";
+ if(q==="potential")return c.potential>=80?"我學東西很快，希望三年內能帶團隊。":
+  c.potential>=55?"我希望穩穩把工作做好，慢慢成長。":"我比較喜歡照既定流程做事。";
+ if(q==="loyalty")return c.hiddenLoyalty>=75?"我不喜歡一直換工作，想找一家長期發展的。":
+  c.hiddenLoyalty>=50?"如果發展好，我會想留下來。":"我比較看重當下條件，有更好的機會會考慮。";
+ if(q==="problem")return c.problem?"（眼神閃爍）我跟前同事相處…還可以啦，偶爾有點摩擦。":
+  "我跟同事相處都滿好的，團隊合作沒問題。";
+ return "嗯，我想想…";}
+const INTERVIEW_QS=[["exp","問工作經歷"],["salary","問薪資期望"],["overtime","問加班意願"],
+ ["reason","問跳槽原因"],["potential","探測潛力"],["loyalty","探測忠誠度"],["problem","探測問題特質"]];
+function askInterview(q){ensureV8();const iv=S.v8.interview;if(!iv)return false;
+ const c=S.candidates.find(x=>x.id===iv.candId);if(!c)return false;
+ const labels={exp:"你的工作經歷如何？",salary:"薪資期望多少？",overtime:"可以配合加班嗎？",
+  reason:"為什麼離開上一家公司？",potential:"你對未來發展有什麼想法？",
+  loyalty:"你會想長期待在這裡嗎？",problem:"你跟前同事相處如何？"};
+ iv.lines.push({who:"你",text:labels[q]||q});
+ iv.lines.push({who:c.name,text:interviewAnswer(c,q)});
+ if(!iv.asked.includes(q)){iv.asked.push(q);c.revealed[q]=true;
+  if(q==="potential")iv.score+=c.potential>=75?12:c.potential<45?-8:3;
+  if(q==="loyalty")iv.score+=c.hiddenLoyalty>=75?10:c.hiddenLoyalty<45?-10:2;
+  if(q==="problem")iv.score+=c.problem?-18:6;
+  if(q==="overtime")iv.score+=c.overtime==="願意配合"?6:c.overtime==="堅決不加班"?-6:0;
+  if(q==="exp")iv.score+=c.expYears>=8?8:c.expYears<=1?-4:2;
+  iv.score=clamp(iv.score,0,100);}
+ renderPanel(true);return true;}
+function interviewVerdict(){ensureV8();const iv=S.v8.interview;if(!iv)return null;
+ const c=S.candidates.find(x=>x.id===iv.candId);if(!c)return null;
+ const known=iv.asked.length;
+ let text="面試評價 "+iv.score+" 分";
+ if(c.revealed.potential)text+=" · 潛力"+(c.potential>=80?"高":c.potential>=55?"中":"低");
+ if(c.revealed.loyalty)text+=" · 忠誠"+(c.hiddenLoyalty>=75?"高":c.hiddenLoyalty>=50?"中":"低（跳槽風險）");
+ if(c.revealed.problem)text+=c.problem?" · ⚠️ 疑似問題員工":" · 相處無虞";
+ if(known<3)text+="（問太少，資訊不足）";
+ return text;}
+function secondInterview(){ensureV8();const iv=S.v8.interview;if(!iv||iv.second)return false;
+ const c=S.candidates.find(x=>x.id===iv.candId);if(!c)return false;
+ iv.second=true;const head=hrHead();
+ iv.lines.push({who:head?head.name+"（人事主管）":"部門主管",
+  text:"我來二面。"+(c.problem?"這位候選人回答有閃爍，我建議謹慎。":
+   c.potential>=80?"這位很有潛力，建議積極錄用。":"整體表現穩定，可以錄用。")});
+ c.revealed.problem=true;c.revealed.potential=true;c.revealed.loyalty=true;
+ iv.score=clamp(iv.score+(c.problem?-10:8),0,100);
+ renderPanel(true);return true;}
+function interviewHire(negotiate){ensureV8();const iv=S.v8.interview;if(!iv)return false;
+ const c=S.candidates.find(x=>x.id===iv.candId);if(!c)return false;
+ if(negotiate){
+  const offer=Math.round(c.salary*.9/1000)*1000;
+  const accept=c.hiddenLoyalty>=50||offer>=c.salaryExpect*.85||Math.random()<.5;
+  iv.lines.push({who:"你",text:"薪資方面，我們先開 "+fmt(offer)+"，之後依表現調薪，可以嗎？"});
+  if(!accept){iv.lines.push({who:c.name,text:"抱歉，這跟我的期望差太多，我再考慮看看。"});
+   log("🎤 "+c.name+" 婉拒壓薪資的錄用條件");renderPanel(true);return false;}
+  iv.lines.push({who:c.name,text:"好，我接受，希望之後有調薪機會。"});
+  c.salary=offer;c.morale=clamp(c.morale-5,0,100);}
+ c.loyalty=c.hiddenLoyalty;c.interviewed=true;
+ S.v8.stats.interviewed++;S.v8.stats.hired++;
+ S.v8.interviewQueue=S.v8.interviewQueue.filter(x=>x!==c.id);
+ S.v8.interview=null;
+ const ok=hire(c.id);
+ if(ok)log("🎤 面試錄用 "+c.name+"（評價 "+iv.score+" 分"+(negotiate?"，談判後月薪 "+fmt(c.salary):"")+"）");
+ saveAuto();renderAll();return ok;}
+function interviewReject(){ensureV8();const iv=S.v8.interview;if(!iv)return false;
+ const c=S.candidates.find(x=>x.id===iv.candId);
+ if(c){S.candidates=S.candidates.filter(x=>x.id!==c.id);
+  S.candidates.push(newCandidate());
+  log("🎤 面試婉拒 "+c.name+"，人事部繼續找人");}
+ S.v8.stats.rejected++;S.v8.stats.interviewed++;
+ S.v8.interviewQueue=S.v8.interviewQueue.filter(x=>x!==iv.candId);
+ S.v8.interview=null;saveAuto();renderAll();return true;}
+// 人事部月度：培訓/考核/預算重置
+const _settle8=settleMonth;
+settleMonth=function(){const r=_settle8();if(!r||S.over)return r;ensureV8();
+ S.v8.settings.spentMonth=0;
+ const power=hrPower();
+ if(power>0){
+  let trained=0;
+  S.employees.forEach(e=>{if(e.role!=="hr"&&Math.random()<power/300&&e.skill<98){
+   e.skill++;trained++;}});
+  if(trained){S.v8.stats.trained+=trained;
+   log("👥 人事部培訓完成，"+trained+" 位員工能力提升");}
+  const problem=S.employees.find(e=>e.problem&&Math.random()<.5);
+  if(problem)log("👥 人事考核發現 "+problem.name+" 有問題員工跡象，建議面談或處理");}
+ saveAuto();return r;};
+// 每日自動招聘
+const _tick8=tickDay;
+tickDay=function(force){const before=S?S.day:0;const r=_tick8(force);
+ if(S&&S.day!==before){ensureV8();
+  if(S.v8.settings.enabled&&S.day-S.v8.lastAutoDay>=2){
+   S.v8.lastAutoDay=S.day;autoRecruit(false);}}
+ return r;};
+// 離職面談：有人事主管時士氣衝擊減半
+const _fire8=fire;
+fire=function(id){const before=S.employees.map(e=>e.morale);
+ const head=hrHead();_fire8(id);
+ if(head){S.employees.forEach((e,i)=>{e.morale=clamp(e.morale+2,0,100);});
+  log("👥 人事主管 "+head.name+" 做離職面談，團隊士氣衝擊降低");}};
+function hrDeptHtml(){ensureV8();const st=S.v8.settings,head=hrHead(),hs=hrStaff();
+ let h="<h3>🏢 人事部（"+hs.length+" 人"+(head?"，主管 "+head.name+" 能力"+head.skill:"，尚無人事員工")+
+  "，人事力 "+hrPower()+"）</h3>"+
+ "<div class='card'><span class='small'>人事部負責招聘、培訓（每月提升員工能力）、考核（發現問題員工）、離職面談（降低士氣衝擊）。人事員工與主管能力越高，自動招聘越快、候選人品質越好、招聘費越低。招人事職位員工或升主管可強化人事部。</span>"+
+ "<div class='row'><button class='btn "+(st.enabled?"gold":"")+"' onclick=\"setHrSetting('enabled',"+(!st.enabled)+")\">自動招聘："+(st.enabled?"開啟":"關閉")+"</button>"+
+ "<button class='btn "+(st.autoHire?"gold":"")+"' onclick=\"setHrSetting('autoHire',"+(!st.autoHire)+")\">"+(st.autoHire?"達門檻自動錄用":"達門檻送面試")+"</button>"+
+ "<button class='btn' onclick='autoRecruit(true)'>立即執行招聘</button></div>"+
+ "<table>"+
+ "<tr><td>目標總人數</td><td><input type='number' value='"+st.targetTotal+"' style='width:90px;min-height:44px;font-size:16px' onchange=\"setHrSetting('targetTotal',this.value)\"></td>"+
+ "<td>能力門檻</td><td><input type='number' value='"+st.skillMin+"' style='width:90px;min-height:44px;font-size:16px' onchange=\"setHrSetting('skillMin',this.value)\"></td></tr>"+
+ "<tr><td>薪資上限</td><td><input type='number' value='"+st.salaryCap+"' style='width:110px;min-height:44px;font-size:16px' onchange=\"setHrSetting('salaryCap',this.value)\"></td>"+
+ "<td>每月招聘預算</td><td><input type='number' value='"+st.monthlyBudget+"' style='width:110px;min-height:44px;font-size:16px' onchange=\"setHrSetting('monthlyBudget',this.value)\"></td></tr></table>"+
+ "<div class='row'>性格偏好：<button class='btn "+(st.traitPref==="any"?"gold":"")+"' onclick=\"setHrSetting('traitPref','any')\">不限</button>"+
+ TRAITS.map(t=>"<button class='btn "+(st.traitPref===t?"gold":"")+"' onclick=\"setHrSetting('traitPref','"+t+"')\">"+t+"</button>").join("")+"</div>"+
+ "<span class='small'>目前員工 "+S.employees.length+" / 目標 "+st.targetTotal+" · 本月招聘已花 "+fmt(st.spentMonth)+" / "+fmt(st.monthlyBudget)+
+ " · 累計自動錄用 "+S.v8.stats.hired+" 人 · 面試 "+S.v8.stats.interviewed+" 人</span></div>"+
+ "<h3>🎯 各職位目標人數（0=不限）</h3><div class='card'>"+
+ indRoleKeys().concat(["hr","fin","mkt"]).filter((v,i,a)=>a.indexOf(v)===i).map(k=>
+  "<div class='row'><span style='min-width:110px'>"+ROLES[k]+"（現 "+S.employees.filter(e=>e.role===k).length+"）</span>"+
+  "<input type='number' value='"+(st.roleTargets[k]||0)+"' style='width:80px;min-height:44px;font-size:16px' onchange=\"setRoleTarget('"+k+"',this.value)\"></div>").join("")+"</div>";
+ if(S.v8.interviewQueue.length)h+="<div class='card'>🎤 待面試名單："+
+  S.v8.interviewQueue.map(id=>{const c=S.candidates.find(x=>x.id===id);
+   return c?"<div class='row'><span>"+c.name+"（"+ROLES[c.role]+"，能力"+c.skill+"）</span>"+
+    "<button class='btn gold' onclick=\"startInterview('"+id+"')\">開始面試</button></div>":"";}).join("")+"</div>";
+ const iv=S.v8.interview;
+ if(iv){const c=S.candidates.find(x=>x.id===iv.candId);
+  if(c)h+="<h3>🎤 面試進行中："+c.name+"（"+ROLES[c.role]+"，能力"+c.skill+"，要求月薪 "+fmt(c.salary)+"）</h3>"+
+   "<div class='card' style='border-color:#ffd76a'>"+
+   iv.lines.map(l=>"<div style='margin:6px 0'><b class='"+(l.who==="你"?"gold":"")+"'>"+l.who+"：</b>"+l.text+"</div>").join("")+
+   "<div class='small'>"+interviewVerdict()+"</div>"+
+   "<div class='row'>"+INTERVIEW_QS.map(([q,n])=>
+    "<button class='btn' onclick=\"askInterview('"+q+"')\">"+n+"</button>").join("")+"</div>"+
+   "<div class='row'><button class='btn gold' onclick='interviewHire(false)'>✅ 錄用</button>"+
+   "<button class='btn' onclick='interviewHire(true)'>💬 壓薪資談判錄用</button>"+
+   (iv.second?"":"<button class='btn' onclick='secondInterview()'>👔 二面（主管面試）</button>")+
+   "<button class='btn red' onclick='interviewReject()'>婉拒</button></div></div>";}
+ h+="<h3>🎤 候選人面試（點面試探測隱藏特質）</h3>"+
+  S.candidates.map(c=>"<div class='card'><b>"+c.name+"</b> "+ROLES[c.role]+
+   " · 能力"+c.skill+" · 月薪 "+fmt(c.salary)+" · "+c.trait+
+   "<br><span class='small'>經驗 "+c.expYears+" 年 · 潛力/忠誠/問題特質：面試才知道</span>"+
+   "<div class='row'><button class='btn gold' onclick=\"startInterview('"+c.id+"')\">🎤 面試</button>"+
+   "<button class='btn' onclick=\"hire('"+c.id+"')\">直接錄取</button></div></div>").join("");
+ return h;}
+const _renderPanel8=renderPanel;
+renderPanel=function(force){_renderPanel8(force);
+ if(panelTab==="hr"&&S){const P=$("#panel");const d=document.createElement("div");
+  d.innerHTML=hrDeptHtml();P.appendChild(d);}};
+const _newGame8=newGame;
+newGame=function(n,i,c){_newGame8(n,i,c);S.v8=null;ensureV8();renderAll();};
+const _load8=loadSlot;
+loadSlot=function(n){const ok=_load8(n);if(ok){ensureV8();renderAll();}return ok;};
+Object.assign(window.__game,{ensureV8,hrStaff,hrHead,hrPower,setHrSetting,setRoleTarget,
+ candidatePasses,autoRecruit,startInterview,askInterview,interviewVerdict,
+ secondInterview,interviewHire,interviewReject,tickDay,settleMonth,fire,newGame,loadSlot});
+if(S){ensureV8();renderAll();}
 
 </script>
 </body></html>
