@@ -2346,5 +2346,421 @@ renderPanel=function(){_renderPanel5b();ensureRival5();
 Object.assign(window.__game,{ensureRival5,rivalMonthly,resolveRival,showRivalEvent,RIVAL_ACTS,settleMonth,newGame,loadSlot,renderPanel,tickDay});
 if(S){ensureRival5();renderAll();}
 
+
+// ===== v6：按鍵失靈修復 / 事件收件匣 / 會議時間設定 / 更多情況 =====
+(function(){
+const style=document.createElement("style");
+style.textContent=`
+#topbar{position:relative;z-index:30}
+.toprow1{padding-right:62px}
+#bottombar{position:relative;z-index:30}
+#panel{bottom:calc(70px + env(safe-area-inset-bottom));max-height:calc(100dvh - 168px);z-index:20;padding-bottom:18px}
+#panel[style*="display: none"],#eventModal[style*="display: none"],#overlay[style*="display: none"]{pointer-events:none!important}
+#eventModal{z-index:40;pointer-events:auto}
+#overlay{z-index:50;pointer-events:auto}
+button{touch-action:manipulation;-webkit-user-select:none;user-select:none}
+button:active{transform:scale(.97);filter:brightness(1.35)}
+button.pressed{filter:brightness(1.45);outline:2px solid #ffd76a}
+#inboxBell{position:fixed;top:7px;right:8px;z-index:31;width:52px;height:52px;min-width:52px;border-radius:50%;background:#22344d;color:#fff;border:1px solid #ffd76a;font-size:23px;display:flex;align-items:center;justify-content:center}
+#inboxBell .badge{position:absolute;top:-4px;right:-4px;min-width:23px;height:23px;border-radius:99px;background:#d93a3a;color:#fff;font-size:13px;font-weight:800;display:flex;align-items:center;justify-content:center;padding:0 5px}
+#inboxBell .badge:empty{display:none}
+.inboxItem{border-left:5px solid #4a6f9e}.inboxItem.major{border-left-color:#e0a458}.inboxItem.critical{border-left-color:#d93a3a}
+.setGrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.setGrid label{font-size:14px;color:#cfe0f2}
+.setGrid select{width:100%;min-height:52px;font-size:16px;border-radius:10px;background:#0d1624;color:#fff;border:1px solid #4a6f9e;padding:8px;margin-top:4px}
+@media(max-height:500px){#panel{bottom:calc(64px + env(safe-area-inset-bottom));max-height:calc(100dvh - 132px)}#inboxBell{width:46px;height:46px;min-width:46px}}
+`;
+document.head.appendChild(style);
+const bell=document.createElement("button");
+bell.id="inboxBell";bell.type="button";bell.title="待處理收件匣";
+bell.innerHTML="🔔<span class='badge'></span>";
+bell.onclick=()=>openInbox();
+document.body.appendChild(bell);
+})();
+let modalState={open:false,wasPaused:false,kind:null,itemId:null};
+let panelTouchUntil=0,panelRenderTimer=null;
+const inboxLive={};
+function ensureV6(){if(!S)return null;ensureV5();
+ if(!S.v6)S.v6={inbox:[],chains:[],recent:[],seq:1,lastEventDay:-99,lastCriticalDay:-99,
+  settings:{popupMode:"important",execDay:1,execHour:10,shEvery:4,shDay:1,shHour:10}};
+ const v=S.v6;v.inbox=v.inbox||[];v.chains=v.chains||[];v.recent=v.recent||[];
+ v.settings=Object.assign({popupMode:"important",execDay:1,execHour:10,shEvery:4,shDay:1,shHour:10},v.settings||{});
+ v.settings.execDay=clamp(+v.settings.execDay||1,1,28);
+ v.settings.shDay=clamp(+v.settings.shDay||1,1,28);
+ v.settings.shEvery=clamp(+v.settings.shEvery||4,1,12);
+ v.settings.execHour=clamp(+v.settings.execHour||10,0,23);
+ v.settings.shHour=clamp(+v.settings.shHour||10,0,23);
+ if(!["important","inbox"].includes(v.settings.popupMode))v.settings.popupMode="important";
+ return v;}
+function updateBell(){const b=$("#inboxBell");if(!b)return;
+ const n=S&&S.v6?S.v6.inbox.length:0;
+ const badge=b.querySelector(".badge");if(badge)badge.textContent=n?String(n):"";
+ b.style.display=S?"flex":"none";
+ b.title=n?("待處理收件匣（"+n+" 件）"):"待處理收件匣";}
+function openEventModal(html,kind,itemId){
+ if(!modalState.open)modalState.wasPaused=paused;
+ modalState={open:true,wasPaused:modalState.wasPaused,kind:kind||"event",itemId:itemId||null};
+ paused=true;$("#eventBox").innerHTML=html;$("#eventModal").style.display="flex";
+ renderBottom();return true;}
+function closeEventModal(){const was=modalState.wasPaused;
+ $("#eventModal").style.display="none";$("#eventBox").innerHTML="";
+ modalState={open:false,wasPaused:false,kind:null,itemId:null};
+ paused=!!was;renderBottom();updateBell();return true;}
+function syncStaleModal(){
+ if($("#eventModal").style.display==="flex"&&!modalState.open&&!MTG){
+  $("#eventModal").style.display="none";$("#eventBox").innerHTML="";paused=false;}}
+function syncModalFromDom(kind){
+ if($("#eventModal").style.display==="flex"){
+  if(!modalState.open)modalState.wasPaused=false;
+  modalState.open=true;modalState.kind=kind||modalState.kind||"event";paused=true;}
+ else if(modalState.open&&modalState.kind!=="meeting")closeEventModal();}
+function addInbox(item,opts){ensureV6();const v=S.v6;
+ item.id=item.id||("in"+(v.seq++));item.day=item.day||S.day;
+ item.severity=item.severity||"normal";
+ if(v.inbox.some(x=>x.id===item.id))return item;
+ v.inbox.push(item);updateBell();
+ const critical=item.severity==="critical";
+ if(critical&&v.settings.popupMode==="important"&&!(opts&&opts.noPopup)){
+  if(modalState.open||MTG)log("🚨 重大事件進收件匣："+item.title);
+  else showInboxModal(item.id);}
+ else log((critical?"🚨 ":"📥 ")+"待處理："+item.title+"（點右上鈴鐺處理）");
+ saveAuto();return item;}
+function inboxCount(){return S&&S.v6?S.v6.inbox.length:0;}
+function openInbox(){if(!S)return false;ensureV6();drainLegacyEvents();
+ panelTab="inbox";renderBottom();renderPanel(true);updateBell();return true;}
+function showInboxModal(id){ensureV6();const item=S.v6.inbox.find(x=>x.id===id);if(!item)return false;
+ if(modalState.open)return false;
+ return openEventModal("<h2 style='color:#ffd76a;margin-top:0;font-size:22px'>🚨 "+item.title+"</h2>"+
+  "<p style='font-size:16px;line-height:1.6'>"+item.desc+"</p>"+
+  item.opts.map((o,i)=>"<button class='btn' style='font-size:16px' onclick=\"resolveInboxItem('"+item.id+"',"+i+")\">"+o+"</button>").join("")+
+  "<button class='btn' style='font-size:16px' onclick='closeEventModal()'>📥 稍後在收件匣處理</button>","inbox",item.id);}
+function resolveInboxItem(id,i){ensureV6();const v=S.v6;
+ const idx=v.inbox.findIndex(x=>x.id===id);if(idx<0)return false;
+ const item=v.inbox[idx];let msg="";
+ try{
+  if(item.kind==="decision")msg=applyDecision(item.payload.dec,i);
+  else if(item.kind==="random"){const ev=EVENTS[item.payload.idx];msg=ev?ev.opts[i][1]():"事件已過期";}
+  else if(item.kind==="rival"){
+   const live=inboxLive[id];
+   if(live&&live.opts&&live.opts[i])msg=live.opts[i][1]();
+   else{msg=["已著手應對，影響降低","已採取備案，穩住經營","先觀察，影響逐漸消退"][i]||"已處理";
+    S.heat=clamp(S.heat+(i===0?.02:0),0,1.8);}}
+  else if(item.kind==="v6"){const def=V6_EVENTS.find(x=>x.id===item.payload.defId);
+   if(def){const made=def.make(item.payload.ctx||{});msg=made.opts[i][1]();}
+   else msg="情況已變化，先按原計畫處理";}
+  else msg="已處理";
+ }catch(e){msg="處理完成（系統已自動調整）";}
+ v.inbox.splice(idx,1);delete inboxLive[id];
+ log("✅ "+item.title+" → "+msg);
+ if(modalState.open&&modalState.itemId===id)closeEventModal();
+ updateShare();saveAuto();updateBell();renderAll();
+ if(panelTab==="inbox")renderPanel(true);
+ return true;}
+function drainDecisions(){if(!S||!S.v4||!S.v4.decisions.length)return 0;
+ ensureV6();let n=0;
+ while(S.v4.decisions.length){const dec=S.v4.decisions.shift();
+  addInbox({kind:"decision",title:dec.t,desc:dec.d,opts:dec.opts,
+   severity:dec.type==="poach"?"major":"normal",payload:{dec}},{noPopup:true});n++;}
+ return n;}
+function drainRival(){if(!S||!S.v5||!S.v5.rivalEvent)return 0;
+ ensureV6();const ev=S.v5.rivalEvent;S.v5.rivalEvent=null;
+ const critical=/收購你的公司/.test(ev.t);
+ const item=addInbox({kind:"rival",title:ev.t,desc:ev.d,
+  opts:ev.opts.map(o=>o[0]),severity:critical?"critical":"major",
+  payload:{actKey:ev.k||null}},{noPopup:!critical});
+ inboxLive[item.id]=ev;return 1;}
+function drainLegacyEvents(){if(!S)return 0;ensureV6();
+ return drainDecisions()+drainRival();}
+const _genDecision6=genDecision;
+genDecision=function(force){ensureV6();
+ if(!force&&inboxCount()+(S.v4?S.v4.decisions.length:0)>=6)return null;
+ const dec=_genDecision6(force);if(dec)drainDecisions();return dec;};
+showDecision=function(){drainDecisions();updateBell();return false;};
+resolveDecision=function(i){ensureV6();const item=S.v6.inbox.find(x=>x.kind==="decision");
+ return item?resolveInboxItem(item.id,i):false;};
+showRivalEvent=function(){const n=drainRival();updateBell();
+ if(!n&&inboxCount())openInbox();return n>0;};
+resolveRival=function(i){ensureV6();const item=S.v6.inbox.find(x=>x.kind==="rival");
+ return item?resolveInboxItem(item.id,i):false;};
+randomEvent=function(){lastEventDay=S.day;const idx=ri(0,EVENTS.length-1),ev=EVENTS[idx];
+ addInbox({kind:"random",title:ev.t,desc:ev.d,opts:ev.opts.map(o=>o[0]),
+  severity:"normal",payload:{idx}});return true;};
+// ===== 會議時間設定 =====
+function dayParts(day){const z=Math.max(0,day-1);
+ return{year:Math.floor(z/360)+1,month:Math.floor((z%360)/30)+1,dom:(z%30)+1};}
+function monthStart(day){return day-dayParts(day).dom+1;}
+function nextDomDay(fromDay,dom,strict){let c=monthStart(fromDay)+dom-1;
+ if(c<fromDay||(strict&&c===fromDay))c+=30;return c;}
+function fmtDay(day,hour){const p=dayParts(day);
+ return "第"+p.year+"年"+p.month+"月"+p.dom+"日 "+String(hour).padStart(2,"0")+":00";}
+function applyMeetingSettings(recompute){ensureV6();ensureSched();
+ const set=S.v6.settings,sc=S.v4.sched;
+ if(recompute){
+  if(!sc.execPostpones)sc.nextExecDay=nextDomDay(S.day,set.execDay,false);
+  if(S.listed){
+   if(sc.nextShDay&&!sc.shPostpones){
+    let c=monthStart(sc.nextShDay)+set.shDay-1;
+    if(c<=S.day)c+=set.shEvery*30;sc.nextShDay=c;}
+   else if(!sc.nextShDay)sc.nextShDay=nextDomDay(S.day+set.shEvery*30,set.shDay,false);}}
+ return set;}
+function setV6Setting(key,val){ensureV6();const set=S.v6.settings;
+ if(key==="popupMode")set.popupMode=val==="inbox"?"inbox":"important";
+ else set[key]=+val;
+ ensureV6();
+ if(["execDay","execHour","shEvery","shDay","shHour"].includes(key))applyMeetingSettings(true);
+ log("⚙️ 設定已更新："+({popupMode:"彈窗頻率",execDay:"高管會議日期",execHour:"高管會議時間",
+  shEvery:"股東大會間隔",shDay:"股東大會日期",shHour:"股東大會時間"}[key]||key));
+ saveAuto();renderAll();if(panelTab==="inbox"||panelTab==="meet")renderPanel(true);return true;}
+nextMeetingInfo=function(){ensureV6();applyMeetingSettings(false);const sc=S.v4.sched,set=S.v6.settings;
+ return{execIn:Math.max(0,sc.nextExecDay-S.day),execDay:sc.nextExecDay,
+  execDate:fmtDay(sc.nextExecDay,set.execHour),
+  shIn:S.listed&&sc.nextShDay?Math.max(0,sc.nextShDay-S.day):null,
+  shDay:sc.nextShDay||null,shDate:sc.nextShDay?fmtDay(sc.nextShDay,set.shHour):null,
+  execPostpones:sc.execPostpones,shPostpones:sc.shPostpones,settings:{...set}};};
+checkSched=function(){syncStaleModal();if(!S||S.over||MTG||modalState.open)return false;
+ ensureV6();applyMeetingSettings(false);const sc=S.v4.sched,set=S.v6.settings;
+ if(S.listed&&sc.nextShDay&&S.day>=sc.nextShDay){
+  const m=shareholderMeeting();if(m){m.scheduled="sh";m.postpones=sc.shPostpones;
+   log("🏛️ 股東大會時間到（每 "+set.shEvery+" 個月，"+fmtDay(S.day,set.shHour)+"）");
+   renderMeeting();return true;}}
+ if(S.day>=sc.nextExecDay&&S.employees.length>=1&&S.tutorial>=3){
+  const m=startMeeting();if(m){m.scheduled="exec";m.postpones=sc.execPostpones;
+   const r=lastReport();
+   m.topic="第"+S.year+"年"+S.month+"月高管會議";
+   m.dialogue.unshift({who:deptHead("fin").name,role:"fin",emo:"📊",
+    text:"先檢討財報：上月營收 "+(r?fmt(r.revenue):"—")+"、淨利 "+(r?fmt(r.profit):"—")+
+     "。今天 "+set.execHour+":00 開會，提案都要對數字負責。"});
+   m.step=2;log("🪑 高管會議時間到（每月 "+set.execDay+" 日 "+set.execHour+":00）");
+   renderMeeting();return true;}}
+ return false;};
+const _startMeeting6=startMeeting;
+startMeeting=function(){if(modalState.open&&modalState.kind!=="meeting")closeEventModal();
+ modalState.wasPaused=paused;const m=_startMeeting6();
+ if(m){modalState.open=true;modalState.kind="meeting";paused=true;}return m;};
+const _shMeeting6=shareholderMeeting;
+shareholderMeeting=function(){if(modalState.open&&modalState.kind!=="meeting")closeEventModal();
+ modalState.wasPaused=paused;const m=_shMeeting6();
+ if(m){modalState.open=true;modalState.kind="meeting";paused=true;}return m;};
+const _renderMeeting6=renderMeeting;
+renderMeeting=function(){_renderMeeting6();
+ if(MTG){modalState.open=true;modalState.kind="meeting";paused=true;
+  $("#eventModal").style.display="flex";}};
+const _closeMeeting6=closeMeeting;
+closeMeeting=function(){const m=MTG,was=modalState.wasPaused;
+ const r=_closeMeeting6();ensureV6();const set=S.v6.settings,sc=S.v4.sched;
+ if(m&&m.phase==="done"&&(m.scheduled||m.type==="shareholder"||m.type==="company")){
+  if(m.scheduled==="exec"||m.type==="company"){sc.lastExecDay=S.day;sc.execPostpones=0;
+   sc.nextExecDay=nextDomDay(S.day,set.execDay,true);}
+  if(m.scheduled==="sh"||m.type==="shareholder"){sc.lastShDay=S.day;sc.shPostpones=0;
+   sc.nextShDay=nextDomDay(S.day+set.shEvery*30,set.shDay,false);}}
+ $("#eventModal").style.display="none";$("#eventBox").innerHTML="";
+ modalState={open:false,wasPaused:false,kind:null,itemId:null};
+ paused=!!was;saveAuto();renderAll();updateBell();return r;};
+const _postpone6=meetingPostpone;
+meetingPostpone=function(){const was=modalState.wasPaused;const r=_postpone6();
+ if(!MTG){$("#eventModal").style.display="none";$("#eventBox").innerHTML="";
+  modalState={open:false,wasPaused:false,kind:null,itemId:null};
+  paused=!!was;renderBottom();renderAll();}
+ return r;};
+const _ipo6=ipo;
+ipo=function(){const ok=_ipo6();if(ok){ensureV6();applyMeetingSettings(true);
+  log("🏛️ 股東大會每 "+S.v6.settings.shEvery+" 個月召開，下次 "+nextMeetingInfo().shDate);}
+ return ok;};
+function settingsHtml(){ensureV6();const set=S.v6.settings,info=nextMeetingInfo();
+ const dayOpts=sel=>Array.from({length:28},(_,i)=>i+1)
+  .map(d=>"<option value='"+d+"'"+(d===sel?" selected":"")+">每月 "+d+" 日</option>").join("");
+ const hourOpts=sel=>[8,9,10,11,14,15,16,19]
+  .map(h=>"<option value='"+h+"'"+(h===sel?" selected":"")+">"+String(h).padStart(2,"0")+":00</option>").join("");
+ return "<div class='card'><b>⚙️ 彈窗與會議時間設定</b>"+
+ "<div class='setGrid'>"+
+ "<label>事件彈窗<select onchange=\"setV6Setting('popupMode',this.value)\">"+
+ "<option value='important'"+(set.popupMode==="important"?" selected":"")+">重要才彈（其他進收件匣）</option>"+
+ "<option value='inbox'"+(set.popupMode==="inbox"?" selected":"")+">全部進收件匣</option></select></label>"+
+ "<label>高管會議日期<select onchange=\"setV6Setting('execDay',this.value)\">"+dayOpts(set.execDay)+"</select></label>"+
+ "<label>高管會議時間<select onchange=\"setV6Setting('execHour',this.value)\">"+hourOpts(set.execHour)+"</select></label>"+
+ "<label>股東大會間隔<select onchange=\"setV6Setting('shEvery',this.value)\">"+
+ [1,2,3,4,6,12].map(n=>"<option value='"+n+"'"+(n===set.shEvery?" selected":"")+">每 "+n+" 個月</option>").join("")+"</select></label>"+
+ "<label>股東大會日期<select onchange=\"setV6Setting('shDay',this.value)\">"+dayOpts(set.shDay)+"</select></label>"+
+ "<label>股東大會時間<select onchange=\"setV6Setting('shHour',this.value)\">"+hourOpts(set.shHour)+"</select></label>"+
+ "</div><p class='small'>下次高管會議："+info.execDate+"（"+info.execIn+" 天後）"+
+ (info.shDate?"<br>下次股東大會："+info.shDate+"（"+info.shIn+" 天後）":"<br>上市後開始排股東大會")+
+ "<br>遊戲以天推進，時間為會議時刻；日期到當天自動召開。</p>"+
+ "<div class='row'><button class='btn gold' onclick='startMeeting()'>🪑 提前召開高管會議</button>"+
+ (S.listed?"<button class='btn' onclick='shareholderMeeting()'>🏛️ 提前召開股東大會</button>":"")+
+ "</div></div>";}
+// ===== 更多情況（30+，依行業/階段/財務觸發，含連鎖）=====
+function v6Amt(mult){return Math.round(clamp(valuation()*(mult||.02),50000,8000000)/10000)*10000;}
+function queueChain(id,days){ensureV6();S.v6.chains.push({id,due:S.day+(days||7)});}
+function fxCash(x){S.cash+=x;return x;}
+function fxHeat(x){S.heat=clamp(S.heat+x,0,1.8);}
+function fxRep(x){S.products.forEach(p=>p.reputation=clamp(p.reputation+x,0,100));}
+function fxMorale(x){S.employees.forEach(e=>e.morale=clamp(e.morale+x,0,100));}
+function fxPrice(x,why){if(S.listed&&typeof rivalPriceImpact==="function")rivalPriceImpact(x,why);}
+function empName(ctx){const e=S.employees.find(x=>x.id===ctx.empId);return e?e.name:(ctx.empName||"核心員工");}
+const V6_EVENTS=[
+{id:"big_client",sev:"major",cond:()=>S.products.some(p=>p.status==="selling"),make:c=>({t:"🤝 大客戶主動簽約",d:"大型通路想簽年度合約，金額約 "+fmt(c.amt*4)+"，但要求獨家與交期保證。",opts:[["簽約，全力供貨",()=>{fxCash(c.amt*2);fxHeat(.08);queueChain("client_review",30);return "大單入袋，30 天後客戶驗收";}],["談判提高價格",()=>{if(Math.random()<.55){fxCash(c.amt*3);return "談判成功，毛利更好";}fxHeat(-.03);return "客戶轉向對手";}],["婉拒，怕產能不足",()=>{fxMorale(3);return "穩健經營，不冒險"}]]})},
+{id:"client_loss",sev:"major",cond:()=>S.products.some(p=>p.status==="selling"),make:c=>({t:"📉 大客戶流失警告",d:"最大客戶抱怨服務品質，揚言轉單給 "+c.rival+"。",opts:[["高層親自拜訪挽留",()=>{fxCash(-c.amt*.3);fxRep(5);return "客戶留下，關係修復"}],["降價續約",()=>{S.products.forEach(p=>p.price=Math.max(10,Math.round(p.price*.94)));fxHeat(.04);return "降價守住客戶，毛利受壓"}],["放手，開發新客戶",()=>{fxHeat(-.07);queueChain("new_market",14);return "短期市佔下跌，業務轉攻新市場"}]]})},
+{id:"viral",sev:"major",cond:()=>S.products.length>0,make:c=>({t:"🔥 產品突然爆紅",d:"社群瘋傳你的產品，訂單暴增，客服快被問爆。",opts:[["加班增產",()=>{fxCash(c.amt);fxHeat(.12);S.employees.forEach(e=>e.fatigue=clamp(e.fatigue+15,0,100));return "營收大增，員工累壞"}],["限量飢餓行銷",()=>{fxCash(c.amt*.6);fxRep(7);fxPrice(.03,"爆紅話題推升股價");return "品牌價值上升"}],["趁勢漲價",()=>{S.products.forEach(p=>p.price=Math.round(p.price*1.1));fxRep(-5);return "短期多賺，口碑小傷"}]]})},
+{id:"recall",sev:"critical",cond:()=>S.products.some(p=>p.status==="selling"),make:c=>({t:"🚨 產品召回危機",d:"一批產品被檢出瑕疵，媒體已收到消息。",opts:[["主動召回並賠償",()=>{fxCash(-c.amt);fxRep(4);fxPrice(-.02,"召回成本公布");return "花錢止血，信任保住"}],["只修不召回",()=>{queueChain("recall_leak",10);return "暫時省錢，但消息可能外洩"}],["推給供應商",()=>{fxRep(-9);fxPrice(-.05,"推諉態度引發賣壓");return "輿論反彈"}]]})},
+{id:"recall_leak",sev:"critical",cond:()=>true,make:c=>({t:"📰 召回瑕疵被爆料",d:"之前隱瞞的產品瑕疵被媒體揭露，主管機關要調查。",opts:[["全面召回道歉",()=>{fxCash(-c.amt*1.6);fxRep(-3);return "代價更高，但止住風波"}],["聘律師危機公關",()=>{fxCash(-c.amt*.7);fxRep(Math.random()<.5?2:-10);return "公關戰結果參半"}],["硬拗到底",()=>{fxRep(-16);fxPrice(-.08,"硬拗引發股東不滿");return "品牌重傷"}]]})},
+{id:"mass_resign",sev:"critical",cond:()=>S.employees.length>=6&&S.employees.some(e=>e.morale<45),make:c=>({t:"🚪 員工集體請辭",d:"多名員工聯名反映薪資與工時，揚言一起離職。",opts:[["全面調薪加福利",()=>{S.employees.forEach(e=>{e.salary=Math.round(e.salary*1.08);e.morale=clamp(e.morale+16,0,100);});return "人心穩住，成本上升"}],["只留核心幹部",()=>{const n=Math.max(1,Math.floor(S.employees.length*.15));S.employees.splice(-n);fxMorale(-8);return n+" 人離職，團隊縮編"}],["強硬不退讓",()=>{const n=Math.max(2,Math.floor(S.employees.length*.3));S.employees.splice(-n);fxHeat(-.08);return "大量人才流失，產能受挫"}]]})},
+{id:"star_emp",sev:"normal",cond:()=>S.employees.length>=3,make:c=>({t:"⭐ 明星員工崛起",d:empName(c)+" 表現超群，被媒體稱為業界新星。",opts:[["升職加薪綁人",()=>{const e=S.employees.find(x=>x.id===c.empId);if(e){e.salary=Math.round(e.salary*1.2);e.loyalty=clamp(e.loyalty+18,0,100);e.level++;}return "明星員工留下"}],["讓他帶新專案",()=>{fxHeat(.06);fxMorale(5);return "團隊士氣與熱度上升"}],["怕功高震主，冷凍他",()=>{const e=S.employees.find(x=>x.id===c.empId);if(e){e.morale=clamp(e.morale-18,0,100);e.loyalty=clamp(e.loyalty-20,0,100);}queueChain("poach_wave",12);return "他心生去意"}]]})},
+{id:"supply_break",sev:"major",cond:()=>S.employees.length>=2,make:c=>({t:"⛓️ 供應鏈斷裂",d:"關鍵供應商停工，庫存只夠兩週。",opts:[["高價找備援供應商",()=>{fxCash(-c.amt*.8);return "供貨保住，成本上升"}],["自行生產關鍵零件",()=>{fxCash(-c.amt*1.4);S.heat=clamp(S.heat+.03,0,1.8);return "短期花錢，長期自主"}],["減產等待恢復",()=>{fxHeat(-.09);fxCash(-c.amt*.4);return "訂單延遲，客戶不滿"}]]})},
+{id:"policy_grant",sev:"normal",cond:()=>stageIdx()>=1,make:c=>({t:"🏛️ 產業補助開放申請",d:"政府針對"+INDUSTRIES[S.ind].name+"業提供轉型補助。",opts:[["派團隊申請",()=>{const a=c.amt*(deptPower("fin")>35?1.4:.8);fxCash(a);return "拿到補助 "+fmt(a)}],["聯合子公司申請",()=>{fxCash(c.amt*1.1);fxMorale(3);return "集團一起受惠"}],["不申請",()=>{return "專注本業"}]]})},
+{id:"regulation",sev:"major",cond:()=>stageIdx()>=1,make:c=>({t:"📜 新法規上路",d:"主管機關提高"+INDUSTRIES[S.ind].name+"業合規標準，不改善會被罰。",opts:[["投資合規系統",()=>{fxCash(-c.amt*.7);fxRep(5);return "合規完成，形象加分"}],["拖延觀望",()=>{queueChain("fine",20);return "省下短期成本，風險累積"}],["遊說公會爭取緩衝",()=>{fxCash(-c.amt*.25);return Math.random()<.6?"爭取到緩衝期":"遊說失敗，還是要改善"}]]})},
+{id:"fine",sev:"major",cond:()=>true,make:c=>({t:"🧾 主管機關開罰",d:"之前拖延的合規問題被查到，罰款通知送達。",opts:[["繳罰款並改善",()=>{fxCash(-c.amt);fxRep(2);return "繳清罰款，亡羊補牢"}],["行政救濟抗罰",()=>{if(Math.random()<.45){return "抗罰成功，免繳"}fxCash(-c.amt*1.3);return "抗罰失敗，加重罰款"}]]})},
+{id:"fx",sev:"major",cond:()=>(S.branches.length>0||(S.subsidiaries||[]).length>0),make:c=>({t:"💱 匯率劇烈波動",d:"海外據點匯兌損益大幅波動，財務主管請示避險。",opts:[["買避險合約",()=>{fxCash(-c.amt*.2);return "匯率風險鎖定"}],["趁勢擴大海外採購",()=>{const win=Math.random()<.55;fxCash(win?c.amt*.7:-c.amt*.6);return win?"匯率押對，省下成本":"押錯方向，匯損擴大"}],["不避險",()=>{const win=Math.random()<.5;fxCash(win?c.amt*.5:-c.amt*.8);return win?"匯兌收益入袋":"匯兌損失入帳"}]]})},
+{id:"acq_chance",sev:"major",cond:()=>stageIdx()>=1&&S.cash>1000000,make:c=>({t:"🤝 併購機會上門",d:"一家同業小公司資金吃緊，願意低價出售。",opts:[["出價收購",()=>{if(S.cash<c.amt*2)return "現金不足，錯失機會";fxCash(-c.amt*2);S.acquired++;S.subsidiaries.push({name:pick(SUB_NAMES)+INDUSTRIES[S.ind].name,city:pick(WORLD_CITIES)[0],ind:S.ind,gm:pick(NAMES),baseRev:Math.round(c.amt*.25),lastRev:0,lastProfit:0,level:2});return "收購完成，版圖擴大"}],["只買客戶名單",()=>{fxCash(-c.amt*.5);fxHeat(.06);return "低成本取得客戶"}],["不碰，保留現金",()=>{return "現金為王"}]]})},
+{id:"founder_health",sev:"major",cond:()=>stageIdx()>=2,make:c=>({t:"🩺 董事長健康警訊",d:"健檢報告提醒你過勞，醫生建議休養，主管們很擔心。",opts:[["休養一週，授權總經理",()=>{fxMorale(6);fxHeat(-.02);return "身體恢復，團隊更成熟"}],["邊工作邊調養",()=>{fxCash(-100000);return "請醫療團隊跟診，勉強維持"}],["硬撐不休息",()=>{queueChain("founder_collapse",25);fxMorale(-4);return "員工看在眼裡，健康風險累積"}]]})},
+{id:"founder_collapse",sev:"critical",cond:()=>true,make:c=>({t:"🚑 董事長送醫",d:"你過勞倒下送醫，媒體與股東都在問公司誰接手。",opts:[["公開授權總經理代理",()=>{fxPrice(-.03,"董事長健康消息");fxMorale(5);return "經營權穩定，股價小跌"}],["低調封鎖消息",()=>{queueChain("leak_news",7);return "暫時壓住消息"}],["病床上遙控指揮",()=>{fxMorale(-6);return "團隊更擔心了"}]]})},
+{id:"media_interview",sev:"normal",cond:()=>stageIdx()>=1,make:c=>({t:"🎤 財經專訪邀約",d:"主流財經節目邀你談集團願景。",opts:[["霸氣喊目標",()=>{fxHeat(.07);fxPrice(.03,"專訪喊出成長目標");queueChain("target_check",60);return "聲量大增，市場記住你的承諾"}],["穩健談基本面",()=>{fxRep(5);fxPrice(.015,"穩健形象受肯定");return "投資人信心上升"}],["婉拒",()=>{return "低調經營"}]]})},
+{id:"target_check",sev:"major",cond:()=>true,make:c=>({t:"🎯 市場檢驗你的承諾",d:"兩個月前專訪喊的目標，分析師來驗收了。",opts:[["公布成長數據",()=>{const r=lastReport();const ok=r&&r.profit>0;fxPrice(ok?.04:-.05,ok?"達標，股價上漲":"未達標，股價下跌");return ok?"數字漂亮，市場買單":"數字難看，被質疑畫大餅"}],["轉移焦點談新計畫",()=>{fxHeat(.03);fxRep(-3);return "話題轉移，信任小傷"}]]})},
+{id:"rival_bankrupt_talent",sev:"major",cond:()=>S.employees.length>=2,make:c=>({t:"💀 對手倒閉，人才釋出",d:c.rival+" 經營不善倒閉，一批好手在找工作。",opts:[["整批招募核心團隊",()=>{fxCash(-c.amt*.6);for(let i=0;i<3;i++){const e=newCandidate();e.skill=ri(75,95);if(S.employees.length<OFFICES[S.office].cap+S.branches.length*15)S.employees.push(e);}fxHeat(.05);return "人才與客戶一起接收"}],["只挖王牌主管",()=>{const e=newCandidate();e.skill=ri(88,98);e.manager=true;e.salary=Math.round(e.salary*1.5);S.employees.push(e);return e.name+" 加入擔任主管"}],["不招，怕文化不合",()=>{fxHeat(.03);return "只接收流失的客戶"}]]})},
+{id:"tech_break",sev:"major",cond:()=>deptPower("eng")>20||S.ind==="tech"||S.ind==="game",make:c=>({t:"💡 技術突破",d:"研發團隊做出關鍵突破，可以申請專利或快速產品化。",opts:[["申請專利保護",()=>{fxCash(-c.amt*.3);fxPrice(.04,"專利布局利多");return "護城河建立"}],["快速產品化搶市",()=>{fxCash(-c.amt*.6);fxHeat(.1);S.products.forEach(p=>p.quality=clamp(p.quality+8,0,100));return "新功能上線，熱度上升"}],["授權給同業收權利金",()=>{fxCash(c.amt*.8);return "權利金入袋"}]]})},
+{id:"cyber_leak",sev:"critical",cond:()=>stageIdx()>=1,make:c=>({t:"🔓 資安外洩事件",d:"客戶資料疑似外洩，資安團隊正在搶修，媒體已來電。",opts:[["公開說明並補償客戶",()=>{fxCash(-c.amt);fxRep(2);fxPrice(-.03,"資安事件成本");return "透明處理，信任保住"}],["低調修復不公布",()=>{queueChain("leak_news",9);return "暫時壓住，風險未爆"}],["聘外部資安團隊徹查",()=>{fxCash(-c.amt*.7);fxRep(5);return "系統升級，客戶安心"}]]})},
+{id:"leak_news",sev:"critical",cond:()=>true,make:c=>({t:"📰 隱瞞的消息被爆出",d:"之前壓下的消息被媒體揭露，輿論炸鍋。",opts:[["出面道歉負責",()=>{fxCash(-c.amt);fxRep(-4);fxPrice(-.04,"道歉聲明後賣壓趨緩");return "止血成功，代價不小"}],["否認到底",()=>{fxRep(-15);fxPrice(-.09,"否認引發股東怒火");return "信任崩盤"}]]})},
+{id:"labor_dispute",sev:"major",cond:()=>S.employees.length>=8,make:c=>({t:"✊ 勞資糾紛",d:"員工代表要求加班費與休假制度改善，揚言找勞工局。",opts:[["協商改善制度",()=>{fxCash(-c.amt*.5);fxMorale(14);return "制度改善，士氣大升"}],["只加錢不改制度",()=>{fxCash(-c.amt*.7);fxMorale(6);return "暫時平息"}],["強硬拒絕",()=>{fxMorale(-14);queueChain("mass_resign",15);return "不滿累積，醞釀集體行動"}]]})},
+{id:"ipo_review",sev:"major",cond:()=>!S.listed&&valuation()>3e7,make:c=>({t:"🔔 上市審查關注",d:"證交所對你的財報提出補件要求，承銷商等你指示。",opts:[["補齊資料加速審查",()=>{fxCash(-c.amt*.3);fxRep(4);return "審查進度推進，上市更近"}],["延後上市計畫",()=>{fxHeat(-.02);return "先把基本面做穩"}]]})},
+{id:"short_seller",sev:"critical",cond:()=>S.listed,make:c=>({t:"🐻 做空報告狙擊",d:"做空機構發布報告質疑你的財報，股價開盤重挫。",opts:[["公布財報自清",()=>{fxPrice(.05,"自清記者會穩住股價");fxRep(3);return "空頭回補，股價反彈"}],["回購股票護盤",()=>{fxCash(-c.amt);fxPrice(.06,"回購護盤");return "股價止跌，控制權更穩"}],["不回應",()=>{fxPrice(-.08,"沉默讓市場更擔心");return "股價續跌，股東不滿"}]]})},
+{id:"patent_war",sev:"major",cond:()=>stageIdx()>=2,make:c=>({t:"⚖️ 專利戰開打",d:c.rival+" 指控你侵權，你的法務認為對方也用了你的技術。",opts:[["交叉授權和解",()=>{fxCash(-c.amt*.4);return "和解落幕，專心經營"}],["全面應訴",()=>{fxCash(-c.amt*.6);const win=Math.random()<.55;if(win)fxCash(c.amt);return win?"勝訴並獲賠":"敗訴賠償，產品要改版"}],["買下對方專利",()=>{fxCash(-c.amt*1.2);fxHeat(.04);return "專利到手，護城河更深"}]]})},
+{id:"rent_hike",sev:"normal",cond:()=>S.office>=1,make:c=>({t:"🏢 房東調漲租金",d:"據點房東通知下季租金調漲 25%。",opts:[["談判壓價續租",()=>{fxCash(-c.amt*.2);return "漲幅談到可接受範圍"}],["搬遷到便宜據點",()=>{fxCash(-c.amt*.6);fxMorale(-5);return "搬家陣痛，長期省租"}],["買下整層辦公室",()=>{if(S.cash<c.amt*6)return "現金不足買樓";fxCash(-c.amt*6);fxRep(3);return "自有資產增加，不怕漲租"}]]})},
+{id:"supplier_bankrupt",sev:"major",cond:()=>S.employees.length>=3,make:c=>({t:"🏭 關鍵供應商倒閉",d:"合作多年的供應商無預警倒閉，預付款可能拿不回來。",opts:[["緊急找替代供應商",()=>{fxCash(-c.amt*.7);return "供貨接上，成本小升"}],["投資接手供應商",()=>{fxCash(-c.amt*1.5);S.acquired++;return "垂直整合，供應鏈自主"}],["向法院求償",()=>{const back=Math.random()<.4?c.amt*.5:0;fxCash(back-c.amt*.1);return back?"追回部分預付款":"求償無門，認列損失"}]]})},
+{id:"celebrity",sev:"normal",cond:()=>S.products.length>0,make:c=>({t:"🌟 明星代言機會",d:"當紅藝人經紀公司主動提案代言，費用不低但聲量驚人。",opts:[["簽下代言",()=>{fxCash(-c.amt);fxHeat(.11);fxRep(5);return "聲量爆發，訂單湧入"}],["改找網紅合作",()=>{fxCash(-c.amt*.35);fxHeat(.06);return "小錢大效果"}],["不代言，靠產品說話",()=>{fxRep(2);return "省下行銷費"}]]})},
+{id:"award",sev:"normal",cond:()=>stageIdx()>=1,make:c=>({t:"🏆 產業大獎提名",d:"你的公司入圍年度最佳企業，頒獎典禮邀你出席。",opts:[["盛裝出席領獎",()=>{fxRep(8);fxMorale(8);fxPrice(.02,"獲獎消息");return "品牌與士氣雙升"}],["派主管出席",()=>{fxRep(4);fxMorale(5);return "主管受到肯定"}],["缺席",()=>{return "低調錯過曝光"}]]})},
+{id:"outage",sev:"major",cond:()=>S.employees.length>=4,make:c=>({t:"⚡ 營運中斷事故",d:"系統/設備故障，營運停擺半天，客戶抱怨連連。",opts:[["全員搶修加賠償客戶",()=>{fxCash(-c.amt*.6);fxRep(3);return "快速恢復，客戶諒解"}],["只搶修不賠償",()=>{fxRep(-7);return "省錢但口碑受傷"}],["趁機全面升級設備",()=>{fxCash(-c.amt*1.3);fxHeat(.04);return "設備煥新，效率提升"}]]})},
+{id:"credit_tighten",sev:"major",cond:()=>S.loan>0,make:c=>({t:"🏦 銀行緊縮授信",d:"銀行通知要檢視你的貸款額度，財務主管很緊張。",opts:[["提前還部分貸款",()=>{const pay=Math.min(S.loan,c.amt);S.loan-=pay;fxCash(-pay);return "降低負債，銀行放心"}],["提供財報爭取額度",()=>{const r=lastReport();const ok=r&&r.profit>0;if(!ok)fxCash(-c.amt*.3);return ok?"財報漂亮，額度保住":"被要求補擔保，成本上升"}],["轉向投資人融資",()=>{fxCash(c.amt);S.equity=Math.max(5,S.equity-5);syncEquity();return "拿到錢，股權稀釋"}]]})},
+{id:"tax_audit",sev:"major",cond:()=>stageIdx()>=2,make:c=>({t:"🧾 國稅局查帳",d:"國稅局抽查近三年帳目，會計師提醒要準備資料。",opts:[["配合查帳補齊資料",()=>{fxCash(-c.amt*.25);return "查帳通過，虛驚一場"}],["聘稅務顧問應對",()=>{fxCash(-c.amt*.45);fxRep(2);return "專業處理，全身而退"}],["拖延不配合",()=>{queueChain("fine",12);return "風險累積，可能被開罰"}]]})},
+{id:"activist",sev:"critical",cond:()=>S.listed&&equityPct()<60,make:c=>({t:"🦈 激進股東逼宮",d:"持股大戶公開要求改組董事會，揚言召開臨時股東會。",opts:[["談判給董事席位",()=>{S.shSupport=clamp((S.shSupport||70)+6,0,100);return "和平共處，經營權保住"}],["回購鞏固控制權",()=>{fxCash(-c.amt);if(S.listed)S.myShares=Math.round(S.myShares*1.12);syncEquity();return "控制權更穩"}],["硬碰硬表決",()=>{const win=equityPct()>40||Math.random()<.5;S.shSupport=clamp((S.shSupport||70)+(win?8:-15),0,100);fxPrice(win?.03:-.07,win?"逼宮失敗":"董事會動搖");return win?"表決大勝，地位鞏固":"支持度重挫，經營權危險"}]]})},
+{id:"union",sev:"major",cond:()=>S.employees.length>=15,make:c=>({t:"🤝 工會成立",d:"員工自組工會，要求定期勞資協商。",opts:[["承認工會定期協商",()=>{fxMorale(10);fxCash(-c.amt*.3);return "勞資關係制度化"}],["私下安撫幹部",()=>{fxMorale(2);queueChain("labor_dispute",30);return "暫時平靜，問題未解"}],["打壓工會",()=>{fxMorale(-16);fxRep(-8);return "輿論與士氣雙傷"}]]})},
+{id:"overseas_invite",sev:"major",cond:()=>stageIdx()>=2,make:c=>({t:"🌏 海外擴張邀請",d:c.city+" 政府招商團邀你設據點，提供稅務優惠。",opts:[["接受，設立海外據點",()=>{fxCash(-c.amt*1.5);if(!S.branches.includes(c.city))S.branches.push(c.city);fxHeat(.06);return c.city+" 據點成立，國際化邁步"}],["先派考察團",()=>{fxCash(-c.amt*.2);queueChain("overseas_invite",45);return "考察後再決定"}],["婉拒，專注本土",()=>{return "穩守主場"}]]})},
+{id:"material_drop",sev:"normal",cond:()=>S.employees.length>=2,make:c=>({t:"📦 原物料大跌",d:"主要原料價格崩跌，是囤貨的好時機。",opts:[["大量囤貨鎖成本",()=>{fxCash(-c.amt);queueChain("material_rebound",25);return "成本鎖低，毛利將提升"}],["小量補貨",()=>{fxCash(-c.amt*.4);return "穩健補庫存"}],["不囤，現金為王",()=>{return "保留現金彈性"}]]})},
+{id:"material_rebound",sev:"normal",cond:()=>true,make:c=>({t:"📈 原物料反彈",d:"之前囤的原料現在漲價了，庫存價值上升。",opts:[["享受低成本紅利",()=>{fxCash(c.amt*.7);return "毛利大增，囤貨押對"}],["賣出部分庫存套利",()=>{fxCash(c.amt);fxHeat(-.02);return "套利入袋，庫存降低"}]]})},
+{id:"poach_wave",sev:"major",cond:()=>S.employees.length>=4,make:c=>({t:"🕵️ 挖角潮來襲",d:c.rival+" 與同業同時開高薪挖你的團隊。",opts:[["全面調薪留人",()=>{S.employees.forEach(e=>{e.salary=Math.round(e.salary*1.07);e.loyalty=clamp(e.loyalty+10,0,100);});return "團隊穩住，成本上升"}],["只留核心幹部",()=>{const n=Math.max(1,Math.floor(S.employees.length*.12));S.employees.splice(-n);fxMorale(-5);return "流失 "+n+" 人，核心保住"}],["反挖對手團隊",()=>{fxCash(-c.amt*.8);const e=newCandidate();e.skill=ri(82,96);S.employees.push(e);return "反挖成功，"+e.name+" 加入"}]]})},
+{id:"bad_debt",sev:"major",cond:()=>stageIdx()>=1,make:c=>({t:"💸 客戶倒帳",d:"一位大客戶無預警倒閉，應收帳款可能變呆帳。",opts:[["提列呆帳認賠",()=>{fxCash(-c.amt*.8);return "認列損失，財報難看但乾淨"}],["聘律師追討",()=>{fxCash(-c.amt*.15);const back=Math.random()<.5?c.amt*.6:0;fxCash(back);return back?"追回大半欠款":"追討無果"}],["以債入股接手客戶",()=>{fxCash(-c.amt*.4);S.acquired++;fxHeat(.04);return "變成股東，接收其通路"}]]})},
+{id:"new_market",sev:"normal",cond:()=>true,make:c=>({t:"🗺️ 新市場機會",d:"業務團隊發現一個尚未被開發的客群。",opts:[["投入開發新市場",()=>{fxCash(-c.amt*.7);fxHeat(.09);return "新客群打開，熱度上升"}],["小規模試水溫",()=>{fxCash(-c.amt*.25);fxHeat(.04);return "試驗成功，慢慢擴大"}],["放棄，專注現有客戶",()=>{fxRep(2);return "深耕老客戶"}]]})},
+{id:"client_review",sev:"normal",cond:()=>true,make:c=>({t:"✅ 大客戶驗收",d:"年度合約客戶來驗收，決定是否續約擴大。",opts:[["展示成果爭取擴約",()=>{fxCash(c.amt*1.5);fxHeat(.05);return "續約擴大，營收再增"}],["穩健交付",()=>{fxCash(c.amt*.8);return "順利續約"}]]})}
+];
+function v6Ctx(){const e=S.employees.length?pick(S.employees):null;
+ return{amt:v6Amt(rnd(.015,.04)),empId:e?e.id:null,empName:e?e.name:null,
+  rival:S.rivals.length?pick(S.rivals).name:"對手公司",city:pick(WORLD_CITIES)[0]};}
+function spawnV6Event(id,force){ensureV6();
+ const def=id?V6_EVENTS.find(x=>x.id===id):null;
+ if(id&&!def)return null;
+ let chosen=def;
+ if(!chosen){const pool=V6_EVENTS.filter(x=>x.cond()&&!S.v6.recent.includes(x.id));
+  if(!pool.length)return null;chosen=pick(pool);}
+ if(!force&&!chosen.cond())return null;
+ const ctx=v6Ctx(),made=chosen.make(ctx);
+ const item=addInbox({kind:"v6",title:made.t,desc:made.d,
+  opts:made.opts.map(o=>o[0]),severity:chosen.sev||"normal",
+  payload:{defId:chosen.id,ctx}});
+ S.v6.recent.push(chosen.id);S.v6.recent=S.v6.recent.slice(-10);
+ S.v6.lastEventDay=S.day;return item;}
+function processChains(){ensureV6();const due=S.v6.chains.filter(x=>S.day>=x.due);
+ S.v6.chains=S.v6.chains.filter(x=>S.day<x.due);
+ due.forEach(x=>spawnV6Event(x.id,true));return due.length;}
+function checkCritical(){ensureV6();
+ if(S.cash<0&&S.day-S.v6.lastCriticalDay>30){S.v6.lastCriticalDay=S.day;
+  addInbox({kind:"v6",title:"🚨 破產警告：現金為負",desc:"公司現金已轉負，再不處理將面臨跳票與破產。立刻選擇自救方案。",
+   opts:["緊急貸款周轉","個人增資救公司","變賣資產瘦身"],severity:"critical",
+   payload:{defId:"__bankruptcy",ctx:{amt:v6Amt(.05)}}});return true;}
+ return false;}
+// 破產警告用特殊定義注入
+V6_EVENTS.push({id:"__bankruptcy",sev:"critical",cond:()=>false,make:c=>({t:"🚨 破產警告：現金為負",
+ d:"公司現金已轉負，再不處理將面臨跳票與破產。立刻選擇自救方案。",
+ opts:[["緊急貸款周轉",()=>{S.loan+=c.amt*4;fxCash(c.amt*4);return "緊急貸款入帳，爭取時間"}],
+ ["個人增資救公司",()=>{const a=Math.min(S.v4.personalCash,c.amt*3);S.v4.personalCash-=a;fxCash(a);return "個人增資 "+fmt(a)+" 救公司"}],
+ ["變賣資產瘦身",()=>{fxCash(c.amt*2);fxMorale(-8);fxHeat(-.05);return "變賣資產換現金，規模縮小"}]]})});
+// ===== 面板：收件匣 + 設定注入 =====
+function inboxHtml(){ensureV6();const v=S.v6;
+ let h="<h2>🔔 待處理收件匣（"+v.inbox.length+" 件）</h2>"+
+ "<p class='small'>一般事件集中在這裡，不會一直彈窗打斷你。點選項一次處理一件。</p>"+
+ settingsHtml();
+ if(!v.inbox.length)h+="<div class='card'>✅ 全部處理完了，經營順利。</div>";
+ h+=v.inbox.map(item=>"<div class='card inboxItem "+item.severity+"'><b>"+item.title+"</b>"+
+  " <span class='small'>第"+dayParts(item.day).year+"年"+dayParts(item.day).month+"月"+dayParts(item.day).dom+"日"+
+  (item.severity==="critical"?" · <span class='bad'>重大</span>":item.severity==="major"?" · 重要":"")+"</span>"+
+  "<br>"+item.desc+"<div class='row'>"+
+  item.opts.map((o,i)=>"<button class='btn"+(i===0?" gold":"")+"' onclick=\"resolveInboxItem('"+item.id+"',"+i+")\">"+o+"</button>").join("")+
+  "</div></div>").join("");
+ return h;}
+const _renderPanel6=renderPanel;
+renderPanel=function(force){
+ if(!force&&panelTab&&Date.now()<panelTouchUntil&&$("#panel").style.display!=="none"){
+  clearTimeout(panelRenderTimer);
+  panelRenderTimer=setTimeout(()=>renderPanel(true),750);return;}
+ ensureV6();
+ if(panelTab==="inbox"&&S){const P=$("#panel");P.style.display="block";
+  P.innerHTML=inboxHtml();
+  const pc=document.createElement("button");pc.id="panelClose";pc.textContent="✕";pc.title="關閉";
+  pc.onclick=()=>{panelTab=null;renderBottom();renderPanel(true);};P.prepend(pc);
+  updateBell();return;}
+ _renderPanel6();
+ const P=$("#panel");
+ // 舊按鈕改走收件匣，避免彈窗
+ P.querySelectorAll("button[onclick]").forEach(b=>{
+  const oc=b.getAttribute("onclick")||"";
+  if(oc.includes("showDecision")||oc.includes("showRivalEvent"))
+   b.setAttribute("onclick","openInbox()");});
+ if((panelTab==="meet"||panelTab==="menu")&&S&&P.style.display!=="none"){
+  const d=document.createElement("div");d.innerHTML=settingsHtml();
+  P.appendChild(d.firstChild);}
+ updateBell();};
+const _renderInfo6=renderInfo;
+renderInfo=function(tut){_renderInfo6(tut);if(!S)return;ensureV6();
+ const el=$("#info");if(!el)return;
+ el.querySelectorAll("button[onclick]").forEach(b=>{
+  const oc=b.getAttribute("onclick")||"";
+  if(oc.includes("showDecision"))b.setAttribute("onclick","openInbox()");});
+ const grid=el.querySelector(".infoGrid");
+ if(grid&&inboxCount()){const d=document.createElement("div");d.className="icard wide";
+  d.innerHTML="<h3>🔔 待處理</h3>收件匣有 <b class='bad'>"+inboxCount()+"</b> 件待處理"+
+   " <button class='btn gold' style='min-height:48px' onclick='openInbox()'>打開收件匣</button>";
+  grid.prepend(d);}
+ updateBell();};
+const _renderTop6=renderTop;
+renderTop=function(){_renderTop6();updateBell();};
+// ===== 按鍵防失靈：觸控互動保護 + 防重複觸發 =====
+document.addEventListener("pointerdown",e=>{
+ if(e.target.closest&&e.target.closest("#panel"))panelTouchUntil=Date.now()+900;
+},true);
+document.addEventListener("click",e=>{
+ panelTouchUntil=0;
+ const b=e.target.closest?e.target.closest("button"):null;if(!b)return;
+ if(b.classList.contains("btn")){
+  const now=Date.now();
+  if(b.dataset.busyUntil&&now<+b.dataset.busyUntil){
+   e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();return;}
+  b.dataset.busyUntil=now+350;b.classList.add("pressed");
+  setTimeout(()=>b.classList.remove("pressed"),220);}
+},true);
+document.addEventListener("pointercancel",()=>{panelTouchUntil=0;},true);
+addEventListener("blur",()=>{panelTouchUntil=0;});
+// ===== 流程包裝 =====
+const _tick6=tickDay;
+tickDay=function(){const before=S?S.day:0;_tick6();
+ if(!S||S.over||S.day===before)return;
+ ensureV6();drainLegacyEvents();processChains();checkCritical();
+ if(S.tutorial>=3&&S.employees.length&&inboxCount()<6&&
+    S.day-S.v6.lastEventDay>=4&&Math.random()<.16)spawnV6Event();
+ checkSched();updateBell();};
+const _newGame6=newGame;
+newGame=function(n,i,c){_newGame6(n,i,c);S.v6=null;ensureV6();
+ applyMeetingSettings(true);updateBell();renderAll();};
+const _load6=loadSlot;
+loadSlot=function(n){const ok=_load6(n);
+ if(ok){ensureV6();drainLegacyEvents();applyMeetingSettings(false);
+  modalState={open:false,wasPaused:false,kind:null,itemId:null};
+  $("#eventModal").style.display="none";paused=false;
+  updateBell();renderAll();}
+ return ok;};
+Object.assign(window.__game,{ensureV6,openInbox,resolveInboxItem,addInbox,inboxCount,
+ drainLegacyEvents,spawnV6Event,processChains,queueChain,setV6Setting,settingsHtml,
+ nextMeetingInfo,checkSched,closeEventModal,openEventModal,showInboxModal,
+ V6_EVENTS,dayParts,fmtDay,applyMeetingSettings,tickDay,newGame,loadSlot,syncStaleModal,
+ genDecision,showDecision,resolveDecision,showRivalEvent,resolveRival,randomEvent,startMeeting,shareholderMeeting,closeMeeting,meetingPostpone,renderPanel,renderInfo,renderTop,ipo,checkCritical,nextDomDay});
+Object.defineProperty(window.__game,'modalState',{get:()=>modalState,configurable:true});
+if(S){ensureV6();drainLegacyEvents();applyMeetingSettings(false);updateBell();renderAll();}
+else updateBell();
+
 </script>
 </body></html>
