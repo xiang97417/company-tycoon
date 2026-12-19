@@ -78,7 +78,7 @@ const $=s=>document.querySelector(s);
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const rnd=(a,b)=>a+Math.random()*(b-a), ri=(a,b)=>Math.floor(rnd(a,b+1)), pick=a=>a[Math.floor(Math.random()*a.length)];
 function fmt(n){n=Math.round(n);const s=n<0?"-":"";n=Math.abs(n);
- if(n>=1e8)return s+(n/1e8).toFixed(2)+"億"; if(n>=1e4)return s+(n/1e4).toFixed(1)+"萬"; return s+n.toLocaleString();}
+ if(n>=1e12)return s+(n/1e12).toFixed(2)+"兆"; if(n>=1e8)return s+(n/1e8).toFixed(2)+"億"; if(n>=1e4)return s+(n/1e4).toFixed(1)+"萬"; return s+n.toLocaleString();}
 const INDUSTRIES={
  tech:{name:"科技",icon:"💻",basePrice:2999,market:9000,dev:60,products:["雲端筆記App","智慧手錶","AI客服系統","資安防護軟體","智慧家居中控","線上會議平台"]},
  food:{name:"餐飲",icon:"🍜",basePrice:180,market:60000,dev:35,products:["招牌牛肉麵","手搖飲品牌","健康餐盒","烘焙甜點線","冷凍水餃","精品咖啡豆"]},
@@ -104,8 +104,15 @@ function newGame(name,ind,cash){const I=INDUSTRIES[ind];
  for(let i=0;i<4;i++)S.rivals.push({name:rivalNames[i],power:rnd(.7,1.4),price:I.basePrice*rnd(.85,1.2),quality:ri(45,80),marketing:rnd(.5,1.5),share:0});
  log("🎉 "+S.name+" 正式成立！先招第一位員工吧。");updateShare();saveAuto();renderAll();}
 function log(m){S.log.unshift("第"+S.year+"年"+S.month+"月 "+m);S.log=S.log.slice(0,60);$("#ticker").textContent=m;}
-function valuation(){const rev=S.reports.length?S.reports[S.reports.length-1].revenue:0;
- return Math.max(0,S.cash+S.loan*0+rev*12*1.8+OFFICES[S.office].rent*24+S.branches.length*3e6+S.employees.length*2e5-S.loan);}
+function valuation(){if(!S)return 0;
+ const reps=S.reports.slice(-6);
+ const avgProfit=reps.length?reps.reduce((a,r)=>a+r.profit,0)/reps.length:0;
+ const avgRev=reps.length?reps.reduce((a,r)=>a+r.revenue,0)/reps.length:0;
+ const earningsValue=Math.max(0,avgProfit)*12*15; // 年化淨利 x 本益比15
+ const salesValue=avgRev*12*1.2;
+ const assetValue=Math.max(0,S.cash-S.loan)+OFFICES[S.office].rent*24+S.branches.length*3e6
+  +(S.subsidiaries?S.subsidiaries.length*8e6:0)+S.employees.length*2e5;
+ return clamp(Math.max(assetValue,earningsValue+assetValue*.4,salesValue+assetValue*.3),0,5e11);}
 function updateShare(){const I=INDUSTRIES[S.ind];let mine=0;
  S.products.filter(p=>p.status==="selling").forEach(p=>mine+=p.power||0);
  let tot=mine+2;S.rivals.forEach(r=>tot+=r.power*10);
@@ -250,9 +257,14 @@ function acquire(){const cost=ri(200,600)*10000;if(S.cash<cost){log("⚠️ 現�
  log("🤝 併購小公司完成，接收"+n+"名員工與客戶");renderAll();return true;}
 function takeLoan(amt){S.loan+=amt;S.cash+=amt;log("🏦 貸款入帳"+fmt(amt)+"（月息0.8%）");renderAll();}
 function repayLoan(){const amt=Math.min(S.loan,S.cash);if(amt<=0)return;S.loan-=amt;S.cash-=amt;log("💸 還款"+fmt(amt));renderAll();}
-function financing(){const v=valuation();const amt=Math.round(v*.15);const dilute=13;
- if(S.equity-dilute<30){log("⚠️ 股權太低，投資人不願再投");return false;}
- S.equity-=dilute;S.cash+=amt;log("💼 投資人融資"+fmt(amt)+"，你的股權剩"+S.equity+"%");renderAll();return true;}
+function financing(){ensureV2();const v=valuation();const amt=Math.round(Math.min(v*.15,5e9));
+ if(equityPct()<35){log("⚠️ 股權太低，投資人不願再投");return false;}
+ if(S.listed&&S.totalShares>0){const add=Math.round(amt/Math.max(5,S.sharePrice));
+  S.totalShares+=add;S.cash+=amt;syncEquity();
+  log("💼 投資人融資"+fmt(amt)+"（增發"+add.toLocaleString()+"股），你的股權剩"+equityPct().toFixed(1)+"%");}
+ else{S.equity-=13;S.cash+=amt;
+  log("💼 投資人融資"+fmt(amt)+"，你的股權剩"+S.equity+"%");}
+ renderAll();return true;}
 function ipo(){const v=valuation();
  if(S.listed)return false;
  if(v<5e7||S.reports.length<6){log("⚠️ 上市門檻：市值5千萬且營運滿6個月（目前市值"+fmt(v)+"）");return false;}
@@ -330,7 +342,7 @@ function renderPanel(){const P=$("#panel");if(!panelTab||!S){P.style.display="no
  else if(panelTab==="finance"){const r=S.reports[S.reports.length-1];
   h="<h2>💰 財務</h2><table><tr><td>現金</td><td><b>"+fmt(S.cash)+"</b></td></tr>"+
   "<tr><td>貸款</td><td>"+fmt(S.loan)+"（月息0.8%）</td></tr>"+
-  "<tr><td>你的股權</td><td>"+S.equity+"%</td></tr>"+
+  "<tr><td>你的股權</td><td>"+equityPct().toFixed(1)+"%"+(S.listed?"（"+S.myShares.toLocaleString()+" / "+S.totalShares.toLocaleString()+" 股）":"")+"</td></tr>"+
   "<tr><td>公司市值</td><td><b class='gold'>"+fmt(valuation())+"</b></td></tr>"+
   (r?"<tr><td>上月營收</td><td>"+fmt(r.revenue)+"</td></tr><tr><td>上月淨利</td><td class='"+(r.profit>=0?"good":"bad")+"'>"+fmt(r.profit)+"</td></tr>"+
    "<tr><td>薪資/租金/行銷</td><td>"+fmt(r.salaries)+" / "+fmt(r.rent)+" / "+fmt(r.marketing)+"</td></tr>":"")+"</table>"+
@@ -490,21 +502,24 @@ function openCity(name){ensureV2();const c=WORLD_CITIES.find(x=>x[0]===name);if(
 function stockDaily(){if(!S.listed)return;const rep=S.reports[S.reports.length-1];
  const earn=rep?clamp(rep.profit/Math.max(1,rep.revenue),-.4,.4):0;
  S.sentiment=clamp(S.sentiment+rnd(-.04,.04),-.3,.3);
- const chg=clamp(earn*.1+S.sentiment*.04+(rnd(-1,1)+rnd(-1,1))/2*.018,-.10,.10);
- S.sharePrice=Math.max(3,S.sharePrice*(1+chg));
+ const fund=S.totalShares>0?valuation()/S.totalShares:S.sharePrice;
+ const pull=clamp((fund-S.sharePrice)/Math.max(1,S.sharePrice),-.6,.6)*.08; // 拉回基本面，防複利爆掉
+ const chg=clamp(earn*.08+S.sentiment*.03+(rnd(-1,1)+rnd(-1,1))/2*.016+pull,-.10,.10);
+ S.sharePrice=clamp(Math.round(S.sharePrice*(1+chg)*10)/10,5,1200);
  S.stockHist.push(+S.sharePrice.toFixed(2));if(S.stockHist.length>90)S.stockHist.shift();
- if(S.myShares/S.totalShares<.25&&Math.random()<.01)
-  log("⚠️ 警告：你的持股低於25%，有被惡意收購風險！快回購股票");}
+ if(equityPct()<25&&Math.random()<.01)
+  log("⚠️ 警告：你的持股低於25%，有被惡意收購風險！快回購股票");
+ syncEquity();}
 function issueShares(){ensureV2();if(!S.listed)return false;
- const add=Math.round(S.totalShares*.1),raise=Math.round(add*S.sharePrice*.95);
+ const add=Math.round(S.totalShares*.1),raise=Math.min(Math.round(add*S.sharePrice*.95),Math.round(valuation()*.2));
  S.totalShares+=add;S.cash+=raise;S.sharePrice*=.97;
- log("📈 增發股票 "+add.toLocaleString()+" 股，籌資"+fmt(raise)+"，你的持股降至"+(S.myShares/S.totalShares*100).toFixed(1)+"%");
+ syncEquity();log("📈 增發股票 "+add.toLocaleString()+" 股，籌資"+fmt(raise)+"，你的持股降至"+equityPct().toFixed(1)+"%");
  renderAll();return true;}
 function buyback(){ensureV2();if(!S.listed)return false;
  const n=Math.round(S.totalShares*.05),cost=Math.round(n*S.sharePrice);
  if(S.cash<cost){log("⚠️ 現金不足回購（需"+fmt(cost)+"）");return false;}
  S.cash-=cost;S.myShares+=n;S.sharePrice*=1.03;
- log("🛡️ 回購 "+n.toLocaleString()+" 股，你的持股升至"+(S.myShares/S.totalShares*100).toFixed(1)+"%");
+ syncEquity();log("🛡️ 回購 "+n.toLocaleString()+" 股，你的持股升至"+equityPct().toFixed(1)+"%");
  renderAll();return true;}
 function dividend(){ensureV2();if(!S.listed)return false;
  const per=Math.max(1,Math.round(S.sharePrice*.03)),total=per*S.totalShares;
@@ -830,6 +845,33 @@ function genMarket(){const out=[];let i=0;
    vol,quality,trend:rnd(-.003,.003),
    volume:Math.max(50,Math.round(sharesOut/1000*rnd(.004,.03))),hist:[price]});});});
  return out;}
+function equityPct(){if(!S)return 100;
+ if(S.listed&&S.totalShares>0)return S.myShares/S.totalShares*100;
+ return S.equity;}
+function syncEquity(){if(S&&S.listed&&S.totalShares>0)
+ S.equity=Math.round(S.myShares/S.totalShares*1000)/10;}
+function sanitizeNumbers(){if(!S)return;
+ const cap=(v,c)=>isFinite(v)?clamp(v,-c,c):0;
+ // 天文數字存檔正規化（不重開局）
+ if(S.cash>1e12)S.cash=5e10; if(S.cash<-1e11)S.cash=-1e10;
+ S.loan=cap(S.loan,1e11);S.totalProfit=cap(S.totalProfit,1e12);
+ S.reports.forEach(r=>{r.revenue=cap(r.revenue,2e9);r.profit=cap(r.profit,5e8);r.cash=cap(r.cash,1e12);});
+ S.products.forEach(pr=>{pr.price=clamp(pr.price||100,10,5e6);pr.revenue=cap(pr.revenue||0,5e10);
+  pr.marketing=clamp(pr.marketing||0,0,2e6);});
+ (S.subsidiaries||[]).forEach(s=>{s.baseRev=cap(s.baseRev,1e9);s.lastRev=cap(s.lastRev||0,2e9);s.lastProfit=cap(s.lastProfit||0,5e8);});
+ if(S.v4){if(S.v4.personalCash>1e12)S.v4.personalCash=5e10;
+  S.v4.luxuries.forEach(l=>l.value=cap(l.value,1e10));}
+ // 自己公司股價拉回基本面：市值不超過估值 3 倍，股價 10-1200
+ if(S.listed&&S.totalShares>0){
+  const v=Math.max(valuation(),1e7),mcap=S.sharePrice*S.totalShares;
+  if(!isFinite(S.sharePrice)||S.sharePrice>1200||S.sharePrice<5||mcap>v*3||mcap<v*.15){
+   const pct=clamp(S.myShares/S.totalShares,.01,1);
+   const target=clamp(v/ (S.totalShares||1),10,600);
+   S.sharePrice=Math.round(clamp(target,10,600)*10)/10;
+   S.totalShares=Math.max(100000,Math.round(v/S.sharePrice/1000)*1000);
+   S.myShares=Math.round(S.totalShares*pct);
+   S.stockHist=[S.sharePrice];}
+  syncEquity();}}
 function ensureV4(){if(!S)return;ensureV2();
  if(!S.v4)S.v4={personalCash:Math.max(100000,Math.round((S.cash||0)*.1)),portfolio:{},luxuries:[],
   market:genMarket(),orders:[],projects:[],decisions:[],taskIdx:0,lastCampaign:-99,lastWeekly:0,
@@ -847,6 +889,7 @@ function ensureV4(){if(!S)return;ensureV2();
   if(!st.pe)st.pe=Math.round(clamp(28-(st.quality||60)*.18,8,45)*10)/10;
   if(st.trend==null)st.trend=rnd(-.003,.003);
   st.vol=clamp(st.vol||.02,.006,.035);});
+ sanitizeNumbers();
  if(!v.orders.length&&!v.projects.length)refreshOrders();}
 function portfolioValue(){ensureV4();let t=0;
  Object.entries(S.v4.portfolio).forEach(([id,h])=>{const st=S.v4.market.find(x=>x.id===id);
@@ -855,7 +898,7 @@ function portfolioCost(){ensureV4();let t=0;
  Object.values(S.v4.portfolio).forEach(h=>t+=h.avgCost*h.shares);return t;}
 function personalNet(){if(!S||!S.v4)return 0;
  const lux=S.v4.luxuries.reduce((a,l)=>a+l.value,0);
- const stake=S.listed&&S.totalShares?S.sharePrice*(S.myShares||0):valuation()*S.equity/100;
+ const stake=valuation()*equityPct()/100;
  return S.v4.personalCash+portfolioValue()+lux+stake;}
 function buyStock(id,n){ensureV4();const st=S.v4.market.find(x=>x.id===id);if(!st||n<=0)return false;
  const fee=Math.round(st.price*n*.0015),cost=Math.round(st.price*n)+fee;
@@ -1166,7 +1209,7 @@ renderPanel=function(){ensureV4();
     "<button class='btn gold' onclick=\"buyStock('"+s2.id+"',1000)\">買1000股</button></div></div>";}).join("");}
  else if(panelTab==="personal"){
   const pv=portfolioValue(),lux=v.luxuries.reduce((a,l)=>a+l.value,0);
-  const stake=S.listed&&S.totalShares?S.sharePrice*(S.myShares||0):valuation()*S.equity/100;
+  const stake=valuation()*equityPct()/100;
   h="<h2>👑 董事長個人資產</h2><div class='card'>個人淨資產 <b class='gold' style='font-size:20px'>"+
    fmt(personalNet())+"</b><table>"+
    "<tr><td>個人現金</td><td>"+fmt(v.personalCash)+"</td></tr>"+
@@ -1227,7 +1270,7 @@ renderInfo=function(tut){_renderInfo4(tut);if(!S)return;ensureV4();
   (v.projects.length?"<br>📋 進行中專案 "+v.projects.length+" 個":"")+
   (v.weekly?"<br><span class='small'>🗞️ "+v.weekly.text+"</span>":"");
  grid.prepend(d);};
-Object.assign(window.__game,{settleMonth,tickDay,newGame,loadSlot,ipo,ensureV4,buyStock,sellStock,stockPct,acquireByStock,personalNet,
+Object.assign(window.__game,{settleMonth,tickDay,newGame,loadSlot,ipo,financing,equityPct,sanitizeNumbers,ensureV4,buyStock,sellStock,stockPct,acquireByStock,personalNet,
  portfolioValue,buyLuxury,sellLuxury,personalDividend,investPersonal,acceptOrder,declineOrder,
  assignProject,runCampaign,genDecision,resolveDecision,showDecision,checkTasks,stockMarketDaily,
  get selStock(){return selStock;},setSelStock:id=>selStock=id});
