@@ -3826,5 +3826,50 @@ Object.assign(window.__game,{ensureAutoFill,desiredHeadcount,neededRoles,
  updateBell,tickDay,newGame,loadSlot});
 if(S){ensureAutoFill();autoFillInterviews(false);renderAll();}
 
+
+// ===== v9c：人名全面升級（全域去重，同一存檔不重複）=====
+const SURNAMES="林陳黃張李王吳劉蔡楊許鄭謝郭洪曾邱廖賴周徐蘇葉莊呂江何蕭羅高潘簡朱鍾彭游詹胡施沈余盧梁趙顏柯翁魏孫戴范宋鄧杜傅侯曹薛丁卓馬董唐藍石蔣田康馮姚方白江童邵孟秦江尹薛閻段雷侯龍史陶黎賀顧毛郝龔邵萬錢嚴覃武莫孔向湯常溫康牛樊葛邢安齊易喬伍龐顏倪莊聶章魯岳翟殷詹申歐耿關蘭焦俞左柳甘祝包寧尚符舒阮柯紀梅童凌畢單季成池強柴華冉房邊駱姬姚桑桂濮牛壽通邊扈燕冀郏浦尚農溫別莊晏柴瞿閻充慕連茹習宦艾魚容向古易慎戈廖庾終暨居衡步都耿滿弘匡國文寇廣祿闕東毆殳沃利蔚越夔隆師鞏厙聶晁勾敖融冷訾辛闞那簡饒空曾毋沙乜養鞠須豐巢關蒯相查後荊紅游竺權逯蓋益桓公".split("");
+const GIVEN1="小志美家雅俊淑宗怡建佩文佳子雅柏心承采冠思偉雨子若凱欣承詩唐沈許武龍阿芬豪玲銘婷傑芬翰君宏珊彬蓉翔雯翰怡恩潔廷妤倫桐睿涵翔怡澤涵宇琳安琪知夏晴豹偉強磊洋艷勇傑娟濤明超雪霞平剛桂英華玉萍紅玲芬芳燕玲秀蘭春梅秋菊冬梅建國建軍建華志強志明志偉文傑文斌文華文軍文濤子豪子軒子涵子睿浩然浩宇浩軒宇軒宇航宇澤天宇天佑天賜子墨子謙子昂子睿欣怡欣妍欣悅欣彤雨桐雨欣雨涵雨澤思遠思涵思琪思雨嘉豪嘉欣嘉怡嘉琪俊傑俊豪俊宇俊軒明軒明宇明哲明輝建輝建明建平建安國強國華國棟國安家豪家輝家明家安永強永輝永明永安志輝志安志平志華".split("");
+const GIVEN2="芬豪玲銘婷傑翰君宏珊彬蓉翔雯怡恩潔廷妤倫桐睿涵澤詩宇琳琪夏晴強磊洋勇娟濤明超雪霞平剛英華玉萍紅芳燕秀蘭梅菊國軍華偉斌濤豪軒涵然宇航佑賜墨謙昂妍悅彤遠琪嘉欣怡傑輝哲安棟永輝明平輝安華".split("");
+function usedNameSet(){const set=new Set(S&&S.usedNames?S.usedNames:[]);
+ if(S){(S.employees||[]).forEach(e=>set.add(e.name));
+  (S.candidates||[]).forEach(e=>set.add(e.name));
+  (S.subsidiaries||[]).forEach(s=>{if(s.gm)set.add(s.gm);});
+  if(S.v7&&S.v7.personalSubs)S.v7.personalSubs.forEach(s=>{if(s.gm)set.add(s.gm);});}
+ return set;}
+function uniqueName(){const used=usedNameSet();let name,tries=0;
+ do{const sur=pick(SURNAMES);
+  name=Math.random()<.82?sur+pick(GIVEN1)+pick(GIVEN2):sur+pick(GIVEN1);
+  tries++;
+  if(tries>200)name=sur+pick(GIVEN1)+pick(GIVEN2)+pick(GIVEN2);
+ }while(used.has(name));
+ if(S){S.usedNames=S.usedNames||[];S.usedNames.push(name);}
+ return name;}
+function dedupeNames(){if(!S)return 0;let renamed=0;const seen=new Set();
+ const fix=(get,set)=>{const n=get();if(!n)return;
+  if(seen.has(n)){const nn=uniqueName();set(nn);seen.add(nn);renamed++;}
+  else seen.add(n);};
+ (S.employees||[]).forEach(e=>fix(()=>e.name,v=>e.name=v));
+ (S.candidates||[]).forEach(e=>fix(()=>e.name,v=>e.name=v));
+ (S.subsidiaries||[]).forEach(s=>fix(()=>s.gm,v=>s.gm=v));
+ if(S.v7&&S.v7.personalSubs)
+  S.v7.personalSubs.forEach(s=>fix(()=>s.gm,v=>s.gm=v));
+ S.usedNames=[...new Set([...(S.usedNames||[]),...seen])];
+ if(renamed)log("🧑‍🤝‍🧑 人名去重："+renamed+" 位同名人員已自動改名，全公司無重複名字");
+ return renamed;}
+// 所有新候選人走唯一名字
+const _newCandidate9c=newCandidate;
+newCandidate=function(){const c=_newCandidate9c();c.name=uniqueName();return c;};
+const _newGame9c=newGame;
+newGame=function(n,i,c){_newGame9c(n,i,c);dedupeNames();renderAll();};
+const _load9c=loadSlot;
+loadSlot=function(n){const ok=_load9c(n);if(ok){dedupeNames();renderAll();}return ok;};
+// 每日兜底去重（子公司總經理等 pick(NAMES) 產生的名字也涵蓋）
+const _tick9c=tickDay;
+tickDay=function(force){const r=_tick9c(force);if(S)dedupeNames();return r;};
+Object.assign(window.__game,{uniqueName,dedupeNames,usedNameSet,newCandidate,
+ tickDay,newGame,loadSlot});
+if(S){dedupeNames();renderAll();}
+
 </script>
 </body></html>
