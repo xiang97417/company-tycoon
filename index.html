@@ -4108,5 +4108,169 @@ Object.assign(window.__game,{openTransferPicker,openPromotePicker,pickDept,
 Object.defineProperty(window.__game,'deptPick',{get(){return _deptPick;}});
 if(S){ensureV9();}
 
+// ===== v10b：高管任免（CEO/CFO/COO/CTO/CMO/部門主管/子公司總經理）=====
+const EXEC_ROLES={
+ ceo:{t:"CEO 執行長",icon:"👑",desc:"整體效率與股價信心",mult:2.2},
+ cfo:{t:"CFO 財務長",icon:"💰",desc:"財務成本與資金效率",mult:1.8},
+ coo:{t:"COO 營運長",icon:"⚙️",desc:"營運效率與士氣",mult:1.8},
+ cto:{t:"CTO 技術長",icon:"🔬",desc:"產品開發速度與品質",mult:1.8},
+ cmo:{t:"CMO 行銷長",icon:"📣",desc:"市場熱度與市佔",mult:1.7}};
+function ensureExec(){if(!S)return null;ensureV9();
+ if(!S.exec)S.exec={ceo:null,cfo:null,coo:null,cto:null,cmo:null};
+ Object.keys(EXEC_ROLES).forEach(r=>{
+  if(S.exec[r]&&!S.employees.some(e=>e.id===S.exec[r]))S.exec[r]=null;});
+ S.employees.forEach(e=>{if(e.execRole&&S.exec[e.execRole]!==e.id)delete e.execRole;});
+ (S.subsidiaries||[]).forEach(sub=>{
+  if(sub.gmEmpId&&!S.employees.some(e=>e.id===sub.gmEmpId))sub.gmEmpId=null;});
+ return S.exec;}
+function execHolder(role){ensureExec();
+ return S.employees.find(e=>e.id===S.exec[role])||null;}
+function appointExec(role,empId){ensureExec();
+ const R=EXEC_ROLES[role],e=S.employees.find(x=>x.id===empId);
+ if(!R||!e)return false;
+ const old=execHolder(role);
+ if(old&&old.id===e.id){log("ℹ️ "+e.name+" 已經是 "+R.t);return false;}
+ if(old){delete old.execRole;old.morale=clamp(old.morale-8,0,100);
+  log("🔄 "+old.name+" 卸下 "+R.t);}
+ // 一人一高管職：先卸下他原本的高管職
+ if(e.execRole&&e.execRole!==role){S.exec[e.execRole]=null;delete e.execRole;}
+ const firstExec=!e.everExec;
+ e.execRole=role;e.everExec=true;e.manager=true;e.acting=false;
+ e.level=Math.max(e.level,4);
+ if(firstExec)e.salary=Math.round(e.salary*R.mult/1.3);
+ e.morale=clamp(e.morale+15,0,100);e.loyalty=clamp(e.loyalty+10,0,100);
+ S.exec[role]=e.id;
+ if(S.listed){const chg=clamp((e.skill-65)/800,-.04,.05);
+  S.sharePrice=clamp(Math.round(S.sharePrice*(1+chg)*10)/10,5,1200);
+  log("📈 任命 "+R.t+" 消息，市場信心"+(chg>=0?"上升":"下降"));}
+ log(R.icon+" 任命 "+e.name+" 為 "+R.t+"（能力"+e.skill+"，影響"+R.desc+"）");
+ saveAuto();renderAll();return true;}
+function dismissExec(role){ensureExec();
+ const R=EXEC_ROLES[role],e=execHolder(role);
+ if(!R||!e){log("⚠️ "+R.t+" 目前出缺");return false;}
+ const severance=Math.round(e.salary*(role==="ceo"?3:2));
+ S.cash-=severance;S.exec[role]=null;delete e.execRole;
+ e.morale=clamp(e.morale-20,0,100);e.loyalty=clamp(e.loyalty-15,0,100);
+ S.employees.forEach(x=>{if(x.id!==e.id)x.morale=clamp(x.morale-4,0,100);});
+ if(S.listed)S.sharePrice=clamp(Math.round(S.sharePrice*.97*10)/10,5,1200);
+ log("📤 免除 "+e.name+" 的 "+R.t+" 職務，付遣散費 "+fmt(severance)+"，團隊士氣受影響");
+ saveAuto();renderAll();return true;}
+function appointSubGM(subIdx,empId){ensureExec();
+ const sub=(S.subsidiaries||[])[subIdx];
+ const e=S.employees.find(x=>x.id===empId);
+ if(!sub||!e)return false;
+ const oldName=sub.gm;
+ if(sub.gmEmpId===e.id){log("ℹ️ "+e.name+" 已經是「"+sub.name+"」總經理");return false;}
+ if(e.execRole){S.exec[e.execRole]=null;delete e.execRole;}
+ sub.gm=e.name;sub.gmEmpId=e.id;e.subName=sub.name;e.manager=true;
+ e.level=Math.max(e.level,3);
+ if(!e.everSubGM){e.salary=Math.round(e.salary*1.25);e.everSubGM=true;}
+ e.morale=clamp(e.morale+12,0,100);
+ log("🏢 任命 "+e.name+" 為子公司「"+sub.name+"」總經理（原 "+oldName+" 卸任）");
+ saveAuto();renderAll();return true;}
+function dismissSubGM(subIdx){ensureExec();
+ const sub=(S.subsidiaries||[])[subIdx];if(!sub)return false;
+ const e=S.employees.find(x=>x.id===sub.gmEmpId);
+ let severance=0;
+ if(e){severance=Math.round(e.salary*2);S.cash-=severance;
+  e.morale=clamp(e.morale-18,0,100);delete e.subName;}
+ S.employees.forEach(x=>x.morale=clamp(x.morale-3,0,100));
+ log("📤 免除「"+sub.name+"」總經理 "+sub.gm+
+  (severance?"，付遣散費 "+fmt(severance):"")+"，職位出缺");
+ sub.gm="（出缺）";sub.gmEmpId=null;
+ saveAuto();renderAll();return true;}
+function execEffects(){ensureExec();
+ const g=r=>{const e=execHolder(r);return e?(e.skill-60)/100:0;};
+ return {efficiency:1+g("ceo")*.25+g("coo")*.15,
+  costSave:g("cfo")*.12,devBoost:g("cto")*.3,heatBoost:g("cmo")*.1,
+  vacant:Object.keys(EXEC_ROLES).filter(r=>!S.exec[r])};}
+// 高管每月影響經營：結算後依能力給現金/熱度/股價信心
+const _settleExec=settleMonth;
+settleMonth=function(){const r=_settleExec();if(!S||S.over)return r;
+ ensureExec();const fx=execEffects();
+ const base=Math.max(0,(r&&r.revenue)||0);
+ let delta=0;
+ delta+=Math.round(base*(fx.efficiency-1)*.3);      // CEO/COO 效率
+ delta+=Math.round(Math.abs(S.cash)*fx.costSave*.02); // CFO 資金效率
+ if(S.products.some(p=>p.status==="dev")&&fx.devBoost)
+  S.products.forEach(p=>{if(p.status==="dev")p.progress+=p.need*fx.devBoost*.1;});
+ if(fx.heatBoost)S.heat=clamp(S.heat+fx.heatBoost*.1,.3,1.8);
+ if(delta!==0){S.cash+=delta;
+  log("👑 高管團隊本月貢獻 "+(delta>0?"+":"")+fmt(delta)+
+   "（效率 x"+fx.efficiency.toFixed(2)+"）");}
+ if(fx.vacant.length>=3){S.employees.forEach(e=>e.morale=clamp(e.morale-2,0,100));
+  log("⚠️ 高管出缺 "+fx.vacant.length+" 職（"+
+   fx.vacant.map(r=>EXEC_ROLES[r].t).join("、")+"），決策變慢");}
+ if(S.listed){const ceo=execHolder("ceo");
+  const chg=ceo?clamp((ceo.skill-65)/2000,-.02,.02):-.01;
+  S.sharePrice=clamp(Math.round(S.sharePrice*(1+chg)*10)/10,5,1200);}
+ return r;};
+function execEmpOptions(selId){return S.employees.slice()
+ .sort((a,b)=>b.skill-a.skill).map(e=>"<option value='"+e.id+"'"+
+  (e.id===selId?" selected":"")+">"+escHtml(e.name)+"（能力"+e.skill+
+  " · 忠誠"+e.loyalty+" · 月薪"+fmt(e.salary)+
+  (e.execRole?" · 現任"+EXEC_ROLES[e.execRole].t:"")+"）</option>").join("");}
+function execHtml(){ensureExec();
+ const inp="flex:1;min-width:180px;min-height:52px;font-size:16px;border-radius:9px;background:#0d1624;color:#fff;border:1px solid #4a6f9e";
+ const ceo=execHolder("ceo");
+ let h="<h3>👑 高管任免</h3><div class='card' style='text-align:center;line-height:1.9'>"+
+  "👑 董事長（你）<br>│<br>🧑‍💼 CEO "+(ceo?escHtml(ceo.name):"（出缺）")+"<br>│<br>"+
+  ["cfo","coo","cto","cmo"].map(r=>{const e=execHolder(r);
+   return EXEC_ROLES[r].icon+" "+EXEC_ROLES[r].t.split(" ")[0]+" "+
+    (e?escHtml(e.name):"（出缺）");}).join("　")+
+  "<br>│<br><span class='small'>部門主管 → 員工</span></div>";
+ h+=Object.keys(EXEC_ROLES).map(r=>{const R=EXEC_ROLES[r],e=execHolder(r);
+  return "<div class='card'><b>"+R.icon+" "+R.t+"</b> · "+
+   (e?escHtml(e.name)+"（能力"+e.skill+" · 忠誠"+e.loyalty+
+    " · 月薪"+fmt(e.salary)+"）":"<span class='bad'>出缺</span>")+
+   "<br><span class='small'>影響："+R.desc+"</span>"+
+   "<div class='row'><select id='execSel_"+r+"' style='"+inp+"'>"+
+   execEmpOptions(e?e.id:null)+"</select>"+
+   "<button class='btn gold' onclick=\"appointExec('"+r+
+   "',document.querySelector('#execSel_"+r+"').value)\">"+
+   (e?"換人":"任命")+"</button>"+
+   (e?"<button class='btn red' onclick=\"dismissExec('"+r+"')\">免職</button>":"")+
+   "</div></div>";}).join("");
+ h+="<h3>🏢 部門主管任免</h3>"+S.v4.org.depts.map(d=>{
+   const head=explicitDeptHead(d);
+   return "<div class='card'><b>"+d.icon+" "+escHtml(d.name)+"</b> 主管 "+
+    (head?escHtml(head.name):"（無）")+" · "+deptMembers(d).length+" 人"+
+    "<div class='row'><select id='deptHeadSel_"+d.id+"' style='"+inp+"'>"+
+    execEmpOptions(head?head.id:null)+"</select>"+
+    "<button class='btn gold' onclick=\"appointDeptHead('"+d.id+
+    "',document.querySelector('#deptHeadSel_"+d.id+"').value)\">任命主管</button>"+
+    "</div></div>";}).join("");
+ h+="<h3>🏭 子公司總經理任免</h3>"+
+  ((S.subsidiaries||[]).length?S.subsidiaries.map((sub,i)=>
+   "<div class='card'><b>"+escHtml(sub.name)+"</b> 總經理 "+
+   escHtml(sub.gm||"（出缺）")+
+   "<div class='row'><select id='subGMSel_"+i+"' style='"+inp+"'>"+
+   execEmpOptions(sub.gmEmpId)+"</select>"+
+   "<button class='btn gold' onclick=\"appointSubGM("+i+
+   ",document.querySelector('#subGMSel_"+i+"').value)\">任命</button>"+
+   "<button class='btn red' onclick='dismissSubGM("+i+")'>免職</button>"+
+   "</div></div>").join(""):"<p class='small'>還沒有子公司</p>");
+ return h;}
+const _renderPanelExec=renderPanel;
+renderPanel=function(force){_renderPanelExec(force);
+ if(S&&panelTab==="org"){const P=$("#panel");
+  if(P&&P.style.display!=="none"&&!P.querySelector("#execBox")){
+   const d=document.createElement("div");d.id="execBox";
+   d.innerHTML=execHtml();P.appendChild(d);}}
+ ensurePanelClose();};
+const _fireExec=fire;
+fire=function(id){ensureExec();
+ Object.keys(EXEC_ROLES).forEach(r=>{if(S.exec[r]===id)S.exec[r]=null;});
+ (S.subsidiaries||[]).forEach(sub=>{if(sub.gmEmpId===id){sub.gm="（出缺）";sub.gmEmpId=null;}});
+ return _fireExec(id);};
+const _newGameExec=newGame;
+newGame=function(n,i,c){_newGameExec(n,i,c);ensureExec();renderAll();};
+const _loadExec=loadSlot;
+loadSlot=function(n){const ok=_loadExec(n);if(ok){ensureExec();renderAll();}return ok;};
+Object.assign(window.__game,{EXEC_ROLES,ensureExec,execHolder,appointExec,
+ dismissExec,appointSubGM,dismissSubGM,execEffects,execHtml,fire,newGame,
+ loadSlot,settleMonth,renderPanel});
+if(S){ensureExec();}
+
 </script>
 </body></html>
