@@ -4272,5 +4272,149 @@ Object.assign(window.__game,{EXEC_ROLES,ensureExec,execHolder,appointExec,
  loadSlot,settleMonth,renderPanel});
 if(S){ensureExec();}
 
+// ===== v11：人事經理直接錄取（面試名單一鍵錄用 / 自動直接錄取開關）=====
+function ensureV11(){ensureAutoFill();const st=S.v8.settings;
+ if(st.hrAutoDirect===undefined)st.hrAutoDirect=false; // 預設關：玩家面試決定
+ if(st.hrDirectMin==null)st.hrDirectMin=75;
+ st.hrDirectMin=clamp(+st.hrDirectMin||75,50,95);
+ if(S.v8.stats.hrDirect==null)S.v8.stats.hrDirect=0;
+ return st;}
+// 人事經理 = 人事部正式主管（部門主管或人事員工中的主管）；一般人事員工不算
+function hrManager(){ensureV9();
+ const dept=S.v4.org.depts.find(d=>d.role==="hr");
+ const head=dept?explicitDeptHead(dept):null;
+ if(head)return head;
+ return hrStaff().find(e=>e.manager)||null;}
+// 經理評估：能力越高，看得越準（潛力/忠誠/問題特質逐步揭露）、評估分越接近真實
+function hrAssess(c){ensureV11();enrichCandidate(c);
+ const mgr=hrManager();if(!mgr)return null;
+ if(c.hrAssess&&c.hrAssess.by===mgr.id&&c.hrAssess.skill===mgr.skill)
+  return c.hrAssess;
+ const trueScore=c.skill*.55+c.potential*.2+c.hiddenLoyalty*.15+
+  (c.problem?-22:8)+(c.expYears>=5?4:0);
+ const noise=(100-mgr.skill)/100*22; // 經理能力低時評估誤差大
+ const score=clamp(Math.round(trueScore+rnd(-noise,noise)),0,100);
+ const a={by:mgr.id,skill:mgr.skill,score,
+  seePotential:mgr.skill>=50,seeLoyalty:mgr.skill>=65,
+  seeProblem:mgr.skill>=75,
+  problemFlag:mgr.skill>=75&&c.problem,
+  verdict:score>=85?"強烈推薦":score>=75?"推薦錄用":
+   score>=60?"普通，建議面試確認":"不推薦"};
+ c.hrAssess=a;return a;}
+function hrAssessText(c){const a=hrAssess(c);if(!a)return "";
+ let t="🧑‍💼 經理評估 "+a.score+" 分（"+a.verdict+"）";
+ if(a.seePotential)t+=" · 潛力"+(c.potential>=80?"高":c.potential>=55?"中":"低");
+ if(a.seeLoyalty)t+=" · 忠誠"+(c.hiddenLoyalty>=75?"高":
+  c.hiddenLoyalty>=50?"中":"低（跳槽風險）");
+ if(a.seeProblem)t+=a.problemFlag?" · ⚠️ 經理判定疑似問題員工":" · 相處無虞";
+ return t;}
+let _hrDirectBusy=false;
+function hrDirectHire(id,auto){ensureV11();
+ const mgr=hrManager();
+ if(!mgr){log("⚠️ 尚無人事經理，無法直接錄取：先去組織頁任命人事部主管，或把人事員工升為主管");
+  renderPanel(true);return false;}
+ const c=S.candidates.find(x=>x.id===id);if(!c)return false;
+ enrichCandidate(c);const a=hrAssess(c);
+ // 經理談薪：能力越高，談到的薪資越划算（最多 -8%）
+ const discount=clamp((mgr.skill-60)/500,0,.08);
+ const origSalary=c.salary;
+ if(discount>0)c.salary=Math.round(c.salary*(1-discount)/1000)*1000;
+ c.loyalty=clamp(c.hiddenLoyalty+Math.round((mgr.skill-50)/10),0,100);
+ c.morale=clamp(c.morale+Math.round(mgr.skill/10),0,100);
+ c.interviewed=true;c.hrDirect=true;
+ S.v8.interviewQueue=S.v8.interviewQueue.filter(x=>x!==id);
+ if(S.v8.interview&&S.v8.interview.candId===id)S.v8.interview=null;
+ const ok=hire(id);
+ if(!ok){c.salary=origSalary;return false;}
+ S.v8.stats.hired++;S.v8.stats.hrDirect++;
+ const msg="人事經理 "+mgr.name+"（能力"+mgr.skill+"）"+
+  (auto?"自動":"")+"直接錄取 "+c.name+"（"+ROLES[c.role]+"，能力"+c.skill+
+  "，經理評估 "+(a?a.score:"-")+" 分，月薪 "+fmt(c.salary)+
+  (discount>0?"，經理談薪省 "+Math.round(discount*100)+"%":"")+"）";
+ log("🧑‍💼 "+msg);
+ addInbox({kind:"hr",title:"🧑‍💼 人事經理直接錄取："+c.name,
+  desc:msg+"。不用你面試，人已入職；不滿意可在人事頁處理。",
+  opts:["知道了"]},{noPopup:true});
+ saveAuto();updateBell();
+ if(!_hrDirectBusy){_hrDirectBusy=true;
+  try{autoFillInterviews(false);}finally{_hrDirectBusy=false;}}
+ renderAll();return true;}
+// 自動直接錄取：開關開啟時，面試名單中評估達門檻者由經理直接錄，普通者留給玩家面試
+function hrAutoDirectProcess(){ensureV11();const st=S.v8.settings;
+ if(!st.hrAutoDirect||_hrDirectBusy)return 0;
+ const mgr=hrManager();if(!mgr)return 0;
+ let hired=0;_hrDirectBusy=true;
+ try{
+  for(const id of S.v8.interviewQueue.slice()){
+   const c=S.candidates.find(x=>x.id===id);if(!c)continue;
+   const a=hrAssess(c);if(!a)continue;
+   if(a.problemFlag)continue; // 經理看得出問題員工就不自動錄
+   if(a.score>=st.hrDirectMin){
+    _hrDirectBusy=false;
+    if(hrDirectHire(id,true))hired++;
+    _hrDirectBusy=true;}}
+ }finally{_hrDirectBusy=false;}
+ if(hired){autoFillInterviews(false);updateBell();}
+ return hired;}
+const _autoFill11=autoFillInterviews;
+autoFillInterviews=function(force){const r=_autoFill11(force);
+ if(S&&!S.over)hrAutoDirectProcess();return r;};
+const _setHrSetting11=setHrSetting;
+setHrSetting=function(k,val){ensureV11();
+ if(k==="hrAutoDirect"){S.v8.settings.hrAutoDirect=!!val;
+  log("🧑‍💼 人事經理自動直接錄取："+(val?
+   "開啟（評估達 "+S.v8.settings.hrDirectMin+" 分自動錄，普通者送面試）":"關閉"));
+  saveAuto();renderPanel(true);
+  if(val)hrAutoDirectProcess();
+  return S.v8.settings;}
+ if(k==="hrDirectMin"){S.v8.settings.hrDirectMin=clamp(+val||75,50,95);
+  log("🧑‍💼 自動直接錄取門檻：評估 "+S.v8.settings.hrDirectMin+" 分");
+  saveAuto();renderPanel(true);return S.v8.settings;}
+ return _setHrSetting11(k,val);};
+function hrDirectCardHtml(){ensureV11();const st=S.v8.settings,mgr=hrManager();
+ if(!mgr)return "<div class='card' style='border-color:#e0a458'>"+
+  "<b>⚠️ 尚無人事經理</b><br><span class='small'>人事經理可以直接錄取面試名單的人、也能自動錄取達標候選人，不用你一個個面試。"+
+  "先招一位人事員工，再去組織頁任命人事部主管（或在人事頁把人事員工升為主管），就能啟用。</span></div>";
+ return "<div class='card' style='border-color:#58c472'>"+
+  "<b>🧑‍💼 人事經理 "+escHtml(mgr.name)+"（能力"+mgr.skill+"）可直接錄取</b>"+
+  "<br><span class='small'>面試名單每人都有經理評估分，點「經理直接錄取」一鍵入職。"+
+  "經理能力越高，評估越準（看得出潛力/忠誠/問題員工）、談薪越划算、入職士氣越好。已直接錄取 "+
+  S.v8.stats.hrDirect+" 人。</span>"+
+  "<div class='row'><button class='btn "+(st.hrAutoDirect?"gold":"")+
+  "' onclick=\"setHrSetting('hrAutoDirect',"+(!st.hrAutoDirect)+
+  ")\">自動直接錄取："+(st.hrAutoDirect?"開啟":"關閉（預設）")+"</button>"+
+  [70,75,80,85].map(m=>"<button class='btn "+
+   (st.hrDirectMin===m?"gold":"")+"' onclick=\"setHrSetting('hrDirectMin',"+m+
+   ")\">達 "+m+" 分自動錄</button>").join("")+"</div>"+
+  "<span class='small'>"+(st.hrAutoDirect?
+   "開啟中：評估達 "+st.hrDirectMin+" 分經理自動錄取，普通者留面試名單給你面試；經理判定問題員工不會自動錄。":
+   "關閉中：候選人先進面試名單，你面試決定，或點經理直接錄取。")+"</span></div>";}
+// 人事頁注入：經理卡 + 面試名單每人評估分與直接錄取按鈕
+const _hrDeptHtml11=hrDeptHtml;
+hrDeptHtml=function(){ensureV11();let h=_hrDeptHtml11();
+ const mgr=hrManager();
+ h=h.replace(/<button class='btn gold' onclick="startInterview\('([^']+)'\)">開始面試<\/button>/g,
+  (m,id)=>{const c=S.candidates.find(x=>x.id===id);
+   const assess=c&&mgr?"<br><span class='small'>"+hrAssessText(c)+"</span>":"";
+   const btn=mgr?"<button class='btn' onclick=\"hrDirectHire('"+id+
+     "')\">🧑‍💼 經理直接錄取</button>":
+    "<button class='btn' disabled title='尚無人事經理'>🧑‍💼 經理直接錄取（無經理）</button>";
+   return assess+"<div class='row'>"+m+btn+"</div>";});
+ const anchor=h.indexOf("<div class='card'>🎤 待面試名單");
+ const anchor2=h.indexOf("<h3>🎤 候選人面試");
+ const at=anchor>=0?anchor:anchor2;
+ if(at>=0)h=h.slice(0,at)+hrDirectCardHtml()+h.slice(at);
+ else h+=hrDirectCardHtml();
+ return h;};
+const _newGame11=newGame;
+newGame=function(n,i,c){_newGame11(n,i,c);ensureV11();renderAll();};
+const _load11=loadSlot;
+loadSlot=function(n){const ok=_load11(n);
+ if(ok){ensureV11();renderAll();}return ok;};
+Object.assign(window.__game,{ensureV11,hrManager,hrAssess,hrAssessText,
+ hrDirectHire,hrAutoDirectProcess,hrDirectCardHtml,setHrSetting,
+ autoFillInterviews,hrDeptHtml,newGame,loadSlot});
+if(S){ensureV11();renderAll();}
+
 </script>
 </body></html>
