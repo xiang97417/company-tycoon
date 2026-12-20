@@ -320,7 +320,8 @@ function renderPanel(){const P=$("#panel");if(!panelTab||!S){P.style.display="no
   S.candidates.map(c=>empCard(c,"<button class='btn gold' onclick=\"hire('"+c.id+"')\">錄取</button>")).join("")+
   "<h3>員工（"+S.employees.length+"人，月薪總計"+fmt(S.employees.reduce((a,e)=>a+e.salary,0))+"）</h3>"+
   (S.employees.map(e=>empCard(e,"<div class='row'><button class='btn' onclick=\"raise('"+e.id+"')\">調薪+10%</button>"+
-   (e.manager?"":"<button class='btn' onclick=\"promote('"+e.id+"')\">升主管</button>")+
+   (e.manager?"<button class='btn' onclick=\"openPromotePicker('"+e.id+"')\">調任主管</button>":"<button class='btn' onclick=\"openPromotePicker('"+e.id+"')\">升主管</button>")+
+   "<button class='btn' onclick=\"openTransferPicker('"+e.id+"')\">調部門</button>"+
    "<button class='btn red' onclick=\"fire('"+e.id+"')\">開除</button></div>")).join("")||"<p>還沒有員工</p>");}
  else if(panelTab==="product"){const I=INDUSTRIES[S.ind];
   h="<h2>📦 產品管理</h2><button class='btn gold' onclick='startProduct()'>＋ 開發新產品（"+fmt(I.dev*9000)+"）</button>"+
@@ -1829,11 +1830,13 @@ renderPanel=function(){ensureOrg();
   S.employees.map(e=>"<div class='card'><b>"+e.name+"</b> "+(e.manager?"👑":"")+" "+ROLES[e.role]+
    " · 能力"+e.skill+" · 士氣"+Math.round(e.morale)+
    (e.subName?" · 子公司:"+e.subName:"")+(e.city?" · 外派:"+e.city:"")+
-   "<div class='row'><button class='btn' onclick=\"transferEmp('"+e.id+"','dept')\">調部門</button>"+
+   "<div class='row'><button class='btn' onclick=\"openTransferPicker('"+e.id+"')\">調部門</button>"+
    "<button class='btn' onclick=\"transferEmp('"+e.id+"','sub')\">調子公司</button>"+
    "<button class='btn' onclick=\"transferEmp('"+e.id+"','city')\">外派城市</button>"+
    "<button class='btn' onclick=\"transferEmp('"+e.id+"','rotate')\">輪調培養</button>"+
-   (e.manager?"<button class='btn red' onclick=\"demote('"+e.id+"')\">降職</button>":
+   (e.manager?"<button class='btn' onclick=\"openPromotePicker('"+e.id+"')\">調任主管</button>"+
+    "<button class='btn red' onclick=\"demote('"+e.id+"')\">降職</button>":
+    "<button class='btn' onclick=\"openPromotePicker('"+e.id+"')\">升主管</button>"+
     "<button class='btn' onclick=\"actingManager('"+e.id+"')\">代理主管</button>")+
    "</div></div>").join("");
  P.innerHTML=h;
@@ -3653,8 +3656,8 @@ function deptCustomHtml(){ensureV9();const org=S.v4.org;
    return "<div class='card'><b>"+escHtml(e.name)+"</b> "+(ROLES[e.role]||e.role)+
     " · 目前 "+(cur?cur.icon+" "+escHtml(cur.name):"未編制")+
     "<div class='row'><select id='xfer_"+e.id+"' style='flex:1;min-height:52px;font-size:16px;border-radius:9px;background:#0d1624;color:#fff;border:1px solid #4a6f9e'>"+
-    org.depts.map(d=>"<option value='"+d.id+"'"+(cur&&cur.id===d.id?" selected":"")+">"+
-     d.icon+" "+escHtml(d.name)+"</option>").join("")+"</select>"+
+    org.depts.map(d=>{const hd=deptHead(d);return "<option value='"+d.id+"'"+(cur&&cur.id===d.id?" selected":"")+">"+
+     d.icon+" "+escHtml(d.name)+"（"+deptMembers(d).length+"人 · 主管 "+(hd?escHtml(hd.name):"無")+"）</option>";}).join("")+"</select>"+
     "<button class='btn gold' onclick=\"transferToDept('"+e.id+
     "',document.querySelector('#xfer_"+e.id+"').value)\">調入</button></div></div>";
   }).join(""):"<p class='small'>還沒有員工</p>");
@@ -3963,6 +3966,147 @@ renderPanel=function(force){_renderPanel9d(force);
 Object.assign(window.__game,{ensureSell,sellValuationInfo,setSellPct,
  seekBuyers,negotiateBid,acceptBid,sellCompanyHtml,renderPanel});
 if(S){ensureSell();}
+
+// ===== v10：調部門 / 升主管都可以選擇部門 =====
+let _deptPick=null; // {mode:'transfer'|'promote',empId,deptId}
+function empCurrentDept(e){ensureV9();if(!e)return null;
+ return S.v4.org.depts.find(d=>deptMembers(d).includes(e))||null;}
+function explicitDeptHead(d){if(!d)return null;
+ if(d.headId){const h=S.employees.find(e=>e.id===d.headId);if(h)return h;}
+ return deptMembers(d).find(e=>e.manager)||null;}
+function deptPickLabel(d){const hd=explicitDeptHead(d)||deptHead(d);
+ return d.icon+" "+d.name+"（"+deptMembers(d).length+"人 · 主管 "+(hd?hd.name:"無")+"）";}
+function openTransferPicker(empId){ensureV9();
+ const e=S.employees.find(x=>x.id===empId);if(!e)return false;
+ const cur=empCurrentDept(e);
+ _deptPick={mode:"transfer",empId,deptId:cur?cur.id:(S.v4.org.depts[0]||{}).id};
+ renderPanel(true);
+ const el=document.querySelector("#deptPickBox");
+ if(el)el.scrollIntoView({block:"start"});
+ return true;}
+function openPromotePicker(empId){ensureV9();
+ const e=S.employees.find(x=>x.id===empId);if(!e)return false;
+ const cur=empCurrentDept(e);
+ const free=S.v4.org.depts.find(d=>!explicitDeptHead(d));
+ _deptPick={mode:"promote",empId,
+  deptId:(cur&&!explicitDeptHead(cur)?cur.id:(free?free.id:(cur?cur.id:(S.v4.org.depts[0]||{}).id)))};
+ renderPanel(true);
+ const el=document.querySelector("#deptPickBox");
+ if(el)el.scrollIntoView({block:"start"});
+ return true;}
+function pickDept(deptId){if(!_deptPick)return false;
+ _deptPick.deptId=deptId;renderPanel(true);return true;}
+function cancelDeptPick(){_deptPick=null;renderPanel(true);return true;}
+function confirmTransferPick(){if(!_deptPick)return false;
+ const empId=_deptPick.empId,deptId=_deptPick.deptId;
+ const e=S.employees.find(x=>x.id===empId),d=deptById(deptId);
+ if(!e||!d)return false;
+ const cur=empCurrentDept(e);
+ if(cur&&cur.id===d.id){log("ℹ️ "+e.name+" 已經在「"+d.name+"」了");
+  _deptPick=null;renderPanel(true);return false;}
+ // 若他是原部門主管，調走後原部門主管出缺
+ if(cur&&cur.headId===e.id)cur.headId=null;
+ _deptPick=null;
+ return transferToDept(empId,deptId);}
+function promoteToDept(empId,deptId,mode){ensureV9();
+ const e=S.employees.find(x=>x.id===empId),d=deptById(deptId);
+ if(!e||!d)return false;
+ const oldHead=explicitDeptHead(d);
+ if(oldHead&&oldHead.id!==e.id&&!mode){
+  log("⚠️ 「"+d.name+"」已有主管 "+oldHead.name+"，請選替換或互換");
+  return "needsConfirm";}
+ const from=empCurrentDept(e);
+ if(oldHead&&oldHead.id!==e.id){
+  if(mode==="swap"&&from&&from.id!==d.id){
+   // 互換：原主管去他的原部門當主管
+   oldHead.deptId=from.id;
+   if(from.role&&from.role!=="custom")oldHead.role=from.role;
+   if(from.parent&&from.parent!=="hq")oldHead.subName=from.parent;
+   else delete oldHead.subName;
+   oldHead.manager=true;from.headId=oldHead.id;
+   oldHead.morale=clamp(oldHead.morale-5,0,100);
+   log("🔀 "+oldHead.name+" 與 "+e.name+" 互換，改任「"+from.name+"」主管");
+  }else{
+   oldHead.manager=false;oldHead.acting=false;
+   oldHead.morale=clamp(oldHead.morale-10,0,100);
+   oldHead.loyalty=clamp(oldHead.loyalty-6,0,100);
+   log("⬇️ "+oldHead.name+" 卸下「"+d.name+"」主管");
+  }}
+ if(from&&from.id!==d.id&&from.headId===e.id&&mode!=="swap")from.headId=null;
+ const wasManager=!!e.manager;
+ e.deptId=d.id;
+ if(d.role&&d.role!=="custom")e.role=d.role;
+ if(d.parent&&d.parent!=="hq")e.subName=d.parent;else delete e.subName;
+ e.manager=true;e.acting=false;d.headId=e.id;
+ if(!wasManager){e.level++;e.salary=Math.round(e.salary*1.25);}
+ e.morale=clamp(e.morale+15,0,100);
+ e.loyalty=clamp(e.loyalty+8,0,100);
+ log("👑 "+e.name+(wasManager?" 調任":" 升任")+"「"+d.name+"」主管");
+ saveAuto();renderAll();return true;}
+function confirmPromotePick(mode){if(!_deptPick)return false;
+ const r=promoteToDept(_deptPick.empId,_deptPick.deptId,mode);
+ if(r===true)_deptPick=null;
+ renderPanel(true);return r;}
+function deptPickHtml(){if(!_deptPick||!S)return "";
+ ensureV9();const e=S.employees.find(x=>x.id===_deptPick.empId);
+ if(!e){_deptPick=null;return "";}
+ const cur=empCurrentDept(e);
+ const sel=deptById(_deptPick.deptId)||S.v4.org.depts[0];
+ if(sel)_deptPick.deptId=sel.id;
+ const isPromote=_deptPick.mode==="promote";
+ const oldHead=isPromote&&sel?explicitDeptHead(sel):null;
+ const conflict=oldHead&&oldHead.id!==e.id;
+ const inp="width:100%;min-height:52px;font-size:16px;margin:4px 0;padding:8px;border-radius:9px;border:1px solid #4a6f9e;background:#0d1624;color:#fff";
+ let h="<div id='deptPickBox' class='card' style='border:2px solid #ffd76a'>"+
+  "<b>"+(isPromote?"👑 升主管：選部門":"🔄 調部門：選目標部門")+"</b>"+
+  "<br>"+escHtml(e.name)+"（"+(ROLES[e.role]||e.role)+" · 能力"+e.skill+
+  (e.manager?" · 👑主管":"")+"）目前在 "+
+  (cur?cur.icon+" "+escHtml(cur.name):"未編制")+
+  "<label>目標部門<select id='deptPickSelect' style='"+inp+
+  "' onchange='pickDept(this.value)'>"+
+  S.v4.org.depts.map(d=>"<option value='"+d.id+"'"+
+   (sel&&d.id===sel.id?" selected":"")+">"+escHtml(deptPickLabel(d))+
+   "</option>").join("")+"</select></label>"+
+  "<div class='row'>"+S.v4.org.depts.map(d=>
+   "<button class='btn "+(sel&&d.id===sel.id?"gold":"")+
+   "' onclick=\"pickDept('"+d.id+"')\">"+d.icon+" "+escHtml(d.name)+
+   "<br><span class='small'>"+deptMembers(d).length+"人 · 主管 "+
+   escHtml((explicitDeptHead(d)||deptHead(d)||{}).name||"無")+
+   "</span></button>").join("")+"</div>";
+ if(isPromote&&conflict){
+  h+="<p class='small' style='color:#ffb3b3'>⚠️ 「"+escHtml(sel.name)+
+   "」已有主管 "+escHtml(oldHead.name)+"。替換＝他卸下主管；互換＝他去"+
+   (cur?"「"+escHtml(cur.name)+"」":"你的原部門")+"當主管。</p>"+
+   "<div class='row'><button class='btn gold' onclick=\"confirmPromotePick('replace')\">替換主管</button>"+
+   (cur&&cur.id!==sel.id?"<button class='btn' onclick=\"confirmPromotePick('swap')\">與現主管互換</button>":"")+
+   "<button class='btn red' onclick='cancelDeptPick()'>取消</button></div>";
+ }else{
+  h+="<div class='row'><button class='btn gold' onclick='"+
+   (isPromote?"confirmPromotePick()":"confirmTransferPick()")+"'>"+
+   (isPromote?"確認升為「"+escHtml(sel?sel.name:"")+"」主管":
+    "確認調入「"+escHtml(sel?sel.name:"")+"」")+"</button>"+
+   "<button class='btn red' onclick='cancelDeptPick()'>取消</button></div>";
+ }
+ return h+"</div>";}
+const _renderPanel10=renderPanel;
+renderPanel=function(force){_renderPanel10(force);
+ if(S&&_deptPick&&panelTab){const P=$("#panel");
+  if(P&&P.style.display!=="none"&&!P.querySelector("#deptPickBox")){
+   const d=document.createElement("div");d.innerHTML=deptPickHtml();
+   const h2=P.querySelector("h2");
+   if(h2)h2.after(d);else P.prepend(d);}}
+ ensurePanelClose();};
+// 舊 promote() 一律改走選部門；降職時清掉部門主管登記
+promote=function(id){return openPromotePicker(id);};
+const _demote10=demote;
+demote=function(id){ensureV9();
+ S.v4.org.depts.forEach(d=>{if(d.headId===id)d.headId=null;});
+ return _demote10(id);};
+Object.assign(window.__game,{openTransferPicker,openPromotePicker,pickDept,
+ cancelDeptPick,confirmTransferPick,confirmPromotePick,promoteToDept,
+ empCurrentDept,explicitDeptHead,deptPickHtml,promote,demote,renderPanel});
+Object.defineProperty(window.__game,'deptPick',{get(){return _deptPick;}});
+if(S){ensureV9();}
 
 </script>
 </body></html>
