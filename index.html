@@ -3871,5 +3871,98 @@ Object.assign(window.__game,{uniqueName,dedupeNames,usedNameSet,newCandidate,
  tickDay,newGame,loadSlot});
 if(S){dedupeNames();renderAll();}
 
+
+// ===== v9d：自己選擇賣公司（隨時主動出售）=====
+function ensureSell(){ensureV7();
+ if(!S.v9sell)S.v9sell={pct:100,bids:[],round:0};
+ return S.v9sell;}
+function sellValuationInfo(){const reps=S.reports.slice(-6);
+ const avgProfit=reps.length?reps.reduce((a,r)=>a+r.profit,0)/reps.length:0;
+ const avgRev=reps.length?reps.reduce((a,r)=>a+r.revenue,0)/reps.length:0;
+ const assets=Math.max(0,S.cash-S.loan)+OFFICES[S.office].rent*24+
+  S.branches.length*3e6+S.subsidiaries.length*8e6+S.employees.length*2e5;
+ return {valuation:valuation(),annualProfit:Math.round(avgProfit*12),
+  annualRev:Math.round(avgRev*12),assets:Math.round(assets),
+  myEquity:equityPct(),myStakeValue:Math.round(valuation()*equityPct()/100)};}
+function setSellPct(pct){ensureSell();
+ S.v9sell.pct=clamp(+pct||100,1,100);S.v9sell.bids=[];
+ renderPanel(true);return S.v9sell.pct;}
+function seekBuyers(){ensureSell();const info=sellValuationInfo();
+ const pct=Math.min(S.v9sell.pct,info.myEquity);
+ const buyers=BUYERS.slice().sort(()=>Math.random()-.5).slice(0,3);
+ S.v9sell.round=1;
+ S.v9sell.bids=buyers.map(b=>{
+  const premium=Math.round(rnd(pct>=51?1.15:1.02,pct>=51?1.55:1.25)*100)/100;
+  return {buyer:b,premium,pct,
+   price:Math.round(info.valuation*pct/100*premium)};})
+  .sort((a,b)=>b.price-a.price);
+ log("🤝 已尋求買家競價出售 "+pct+"% 股權，收到 "+S.v9sell.bids.length+
+  " 個出價，最高 "+fmt(S.v9sell.bids[0].price)+"（"+S.v9sell.bids[0].buyer+"）");
+ saveAuto();renderPanel(true);return S.v9sell.bids;}
+function negotiateBid(i){ensureSell();const bid=S.v9sell.bids[i];
+ if(!bid)return false;S.v9sell.round++;
+ if(S.v9sell.round>3&&Math.random()<.35){
+  log("🤝 "+bid.buyer+" 談判破裂，撤回出價");
+  S.v9sell.bids.splice(i,1);saveAuto();renderPanel(true);return false;}
+ bid.premium=Math.round((bid.premium+rnd(.06,.15))*100)/100;
+ bid.price=Math.round(sellValuationInfo().valuation*bid.pct/100*bid.premium);
+ S.v9sell.bids.sort((a,b)=>b.price-a.price);
+ log("🤝 談判抬價："+bid.buyer+" 新出價 "+fmt(bid.price)+
+  "（溢價 "+Math.round((bid.premium-1)*100)+"%）");
+ saveAuto();renderPanel(true);return true;}
+function acceptBid(i){ensureSell();const bid=S.v9sell.bids[i];
+ if(!bid)return false;const info=sellValuationInfo();
+ const proceeds=bid.price;
+ S.v4.personalCash+=proceeds;
+ const controlSale=bid.pct>=info.myEquity-.1||bid.pct>=51;
+ if(controlSale){
+  S.v7.legacy.sold.push({name:S.name,ind:S.ind,
+   price:Math.round(proceeds/Math.max(1,bid.pct)*100),proceeds,
+   buyer:bid.buyer,day:S.day,year:S.year,month:S.month});
+  if(!S.achieved.includes("賣掉公司套現"))S.achieved.push("賣掉公司套現");
+  S.v9sell.bids=[];S.v7.offer=null;S.v7.hostile=null;
+  log("💰 你主動把公司賣給 "+bid.buyer+"！個人入帳 "+fmt(proceeds));
+  saveAuto();showSecondLife(proceeds,bid.buyer);return true;}
+ // 部分出售：股權下降，繼續經營
+ if(S.listed&&S.totalShares>0){
+  S.myShares=Math.max(0,S.myShares-Math.round(S.totalShares*bid.pct/100));
+  syncEquity();}
+ else S.equity=clamp(S.equity-bid.pct,0,100);
+ S.v9sell.bids=[];
+ log("💰 出售 "+bid.pct+"% 股權給 "+bid.buyer+"，個人入帳 "+fmt(proceeds)+
+  "，你的股權剩 "+equityPct().toFixed(1)+"%");
+ saveAuto();renderAll();return true;}
+function sellCompanyHtml(){ensureSell();const info=sellValuationInfo();
+ const pct=Math.min(S.v9sell.pct,info.myEquity);
+ let h="<h3>💰 出售公司（自己決定，隨時可賣）</h3><div class='card' style='border-color:#ffd76a'>"+
+  "<b>"+escHtml(S.name)+"</b> 估值 <b class='gold' style='font-size:19px'>"+fmt(info.valuation)+"</b>"+
+  "<br><span class='small'>依市值/淨利/資產估算：年化營收 "+fmt(info.annualRev)+
+  " · 年化淨利 "+fmt(info.annualProfit)+" · 資產約 "+fmt(info.assets)+
+  "<br>你持股 "+info.myEquity.toFixed(1)+"%，持股價值約 "+fmt(info.myStakeValue)+"</span>"+
+  "<div class='row'>出售比例："+[10,30,51,100].map(p=>
+   "<button class='btn "+(S.v9sell.pct===p?"gold":"")+
+   "' onclick='setSellPct("+p+")'>"+(p===100?"全部（我的股權）":p+"%")+"</button>").join("")+"</div>"+
+  "<span class='small'>實際出售 "+pct.toFixed(1)+"% 股權"+
+  (pct>=51?"（控制權出售，賣掉後可轉行業重開）":"（部分出售，賣掉後繼續經營）")+"</span>"+
+  "<div class='row'><button class='btn gold' onclick='seekBuyers()'>🤝 尋求買家競價</button></div>";
+ if(S.v9sell.bids.length)h+="<b>買家出價（第 "+S.v9sell.round+" 輪）</b>"+
+  S.v9sell.bids.map((b,i)=>"<div class='card'><b>"+escHtml(b.buyer)+"</b> 出價 "+
+   "<b class='gold'>"+fmt(b.price)+"</b>（溢價 "+Math.round((b.premium-1)*100)+
+   "%，買 "+b.pct.toFixed(1)+"% 股權）"+
+   "<div class='row'><button class='btn gold' onclick='acceptBid("+i+")'>✅ 接受出售</button>"+
+   "<button class='btn' onclick='negotiateBid("+i+")'>💬 談判抬價</button></div></div>").join("");
+ return h+"</div>";}
+const _renderPanel9d=renderPanel;
+renderPanel=function(force){_renderPanel9d(force);
+ if(S&&["expand","finance","buy"].includes(panelTab)){
+  const P=$("#panel");
+  if(P.style.display!=="none"&&!P.querySelector("#sellCompanyBox")){
+   const d=document.createElement("div");d.id="sellCompanyBox";
+   d.innerHTML=sellCompanyHtml();P.appendChild(d);}}
+ ensurePanelClose();};
+Object.assign(window.__game,{ensureSell,sellValuationInfo,setSellPct,
+ seekBuyers,negotiateBid,acceptBid,sellCompanyHtml,renderPanel});
+if(S){ensureSell();}
+
 </script>
 </body></html>
